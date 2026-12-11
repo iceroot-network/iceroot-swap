@@ -14,6 +14,10 @@ const DEMAND_WRITES_PER_MINUTE = 120;
 const WEB = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/brand-fonts.css': ['brand-fonts.css', 'text/css; charset=utf-8'],
+  '/brand/iceroot-symbol.png': ['brand/iceroot-symbol.png', 'image/png'],
+  '/brand/iceroot-wordmark.png': ['brand/iceroot-wordmark.png', 'image/png'],
+  '/brand/market-glacier.webp': ['brand/market-glacier.webp', 'image/webp'],
   '/app.mjs': ['app.mjs', 'text/javascript; charset=utf-8'],
   '/markets.mjs': ['markets.mjs', 'text/javascript; charset=utf-8'],
   '/market-data.mjs': ['market-data.mjs', 'text/javascript; charset=utf-8'],
@@ -23,6 +27,20 @@ const WEB = {
   '/signer/swap_signer.js': ['signer/swap_signer.js', 'text/javascript; charset=utf-8'],
   '/signer/swap_signer_bg.wasm': ['signer/swap_signer_bg.wasm', 'application/wasm'],
 };
+
+for (const filename of [
+  'hanken-grotesk-latin-400-normal.woff2',
+  'hanken-grotesk-latin-500-normal.woff2',
+  'hanken-grotesk-latin-600-normal.woff2',
+  'hanken-grotesk-latin-700-normal.woff2',
+  'geist-mono-latin-400-normal.woff2',
+  'geist-mono-latin-500-normal.woff2',
+  'Hanken-Grotesk-LICENSE.txt',
+  'Geist-Mono-LICENSE.txt',
+]) {
+  const path = 'brand/fonts/' + filename;
+  WEB['/' + path] = [path, filename.endsWith('.woff2') ? 'font/woff2' : 'text/plain; charset=utf-8'];
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -224,7 +242,8 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     response.setHeader('X-Frame-Options', 'DENY');
     const connectOrigin = config.feed.startsWith('/') ? '' : ' ' + new URL(config.feed).origin;
     response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; " +
-      "style-src 'self'; connect-src 'self'" + connectOrigin + "; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+      "style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'" + connectOrigin +
+      "; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     let publicFeed = false;
     try {
       const url = new URL(request.url, 'http://local');

@@ -88,6 +88,7 @@ async function run(action, message = tradeMessage) {
 function updateButtons() {
   el('terms-action').disabled = busy || !chain || currencies.size < 2 ||
     (tab === 'make' && !wallet);
+  want.disabled = currencies.size < 2;
   el('create-wallet').disabled = busy || !chain;
   el('review').disabled = busy || !wallet;
   el('submit').disabled = busy || !review;
@@ -129,7 +130,7 @@ function addCurrency(currency) {
     option.title = id;
     select.append(option);
   }
-  if (currencies.size === 2) want.selectedIndex = 1;
+  if (currencies.size === 2) want.value = id;
   updateButtons();
 }
 

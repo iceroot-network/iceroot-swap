@@ -1,16 +1,6 @@
 import { ROOT, assetId, fromUnits } from './protocol.mjs';
 import { assetActivity, pairTrades, pricePositions, priceText } from './market-data.mjs';
 
-const tones = 6;
-const chartColors = {
-  line: '#c8ed8b',
-  grid: '#335447',
-  muted: '#a6bfb0',
-  fill: 'rgba(200, 237, 139, 0.18)',
-  transparent: 'rgba(200, 237, 139, 0)',
-  pointBorder: '#122e25',
-};
-
 const tradeTime = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 const axisDate = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'});
 const axisTime = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit'});
@@ -104,6 +94,7 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
   const selects = [el('market-base'), el('market-quote')];
   const canvas = el('market-chart');
   const ctx = canvas.getContext('2d');
+  const chartStyle = getComputedStyle(canvas);
   const legend = el('market-legend');
   const list = el('token-list');
   const search = el('token-search');
@@ -136,15 +127,18 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
     } else if (status === 'loading' && !swaps.length) {
       el('market-chart-note').textContent = 'Loading finalized trades…';
     } else if (!base || !quote) {
-      el('market-chart-note').textContent = 'The chart opens when two native assets are available.';
+      el('market-chart-note').textContent = base && catalogue.size === 1 ?
+        'Only ' + base.currency.symbol + ' is listed. A trading pair needs a second asset.' :
+        'A trading pair needs two listed assets.';
     } else if (!latest) {
       el('market-chart-note').textContent = partial ? 'No fills for this pair in the recent sample.' :
-        'No finalized trades for this pair yet.';
+        'The first finalized fill will set the price for this pair.';
     } else {
       el('market-chart-note').textContent = partial ?
         'Sampled from ' + integer.format(swaps.length) + ' recent finalized swaps across all pairs.' :
-        'Execution prices from finalized swaps.';
+        'Prices from finalized swaps.';
     }
+    canvas.hidden = !latest;
     if (latest) canvas.tabIndex = 0;
     else canvas.removeAttribute('tabindex');
     canvas.dataset.state = latest ? 'populated' : 'empty';
@@ -217,9 +211,16 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
       button.dataset.assetId = asset.id;
       button.disabled = catalogue.size < 2;
 
-      const mark = node('span', 'token-mark', asset.currency.symbol.slice(0, 1));
-      mark.dataset.tokenTone = String(Number.parseInt(asset.id.slice(0, 4), 16) % tones);
+      const mark = node('span', 'token-mark');
       mark.setAttribute('aria-hidden', 'true');
+      if (asset.id === ROOT) {
+        const symbol = node('img');
+        symbol.src = '/brand/iceroot-symbol.png';
+        symbol.alt = '';
+        mark.append(symbol);
+      } else {
+        mark.textContent = Array.from(asset.currency.symbol).slice(0, 2).join('');
+      }
 
       const text = node('span', 'token-copy');
       const label = node('strong', 'token-name', asset.currency.symbol);
@@ -245,7 +246,8 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
   }
 
   function drawChart() {
-    if (!ctx || canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
+    coordinates = [];
+    if (!ctx || !points.length || canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     const scale = Math.min(devicePixelRatio || 1, 3);
@@ -253,7 +255,7 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
     if (canvas.height !== Math.round(height * scale)) canvas.height = Math.round(height * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    ctx.font = '11px system-ui, sans-serif';
+    ctx.font = '11px ' + chartStyle.getPropertyValue('--mono').trim();
     const axisWidth = axis.length ? Math.max(...axis.map(({text}) => ctx.measureText(text).width)) + 12 : 0;
     const left = 12 + axisWidth;
     const right = width - 12;
@@ -263,32 +265,15 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
     const plotBottom = bottom - 12;
     const priceY = (position) => plotBottom - (plotBottom - plotTop) * position;
     ctx.lineWidth = 1;
-    ctx.strokeStyle = chartColors.grid;
-    ctx.setLineDash([2, 4]);
-    for (let i = 0; i < 5; i++) {
-      const y = priceY(i / 4);
+    ctx.strokeStyle = chartStyle.getPropertyValue('--line').trim();
+    for (const level of axis.length === 1 ? [0.5] : [0, 0.5, 1]) {
+      const y = priceY(level);
       ctx.beginPath();
       ctx.moveTo(left, y);
       ctx.lineTo(right, y);
       ctx.stroke();
     }
-    ctx.setLineDash([]);
-    coordinates = [];
-    ctx.fillStyle = chartColors.muted;
-    if (!points.length) {
-      ctx.font = '13px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const message = status === 'loading' ? 'Loading prices…' :
-        status === 'error' ? 'Price history unavailable' : 'No price history';
-      const y = (plotTop + plotBottom) / 2;
-      ctx.fillStyle = chartColors.pointBorder;
-      const backing = ctx.measureText(message).width + 30;
-      ctx.fillRect((width - backing) / 2, y - 12, backing, 24);
-      ctx.fillStyle = chartColors.muted;
-      ctx.fillText(message, width / 2, y);
-      return;
-    }
+    ctx.fillStyle = chartStyle.getPropertyValue('--muted').trim();
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     for (const tick of axis) ctx.fillText(tick.text, left - 10, priceY(tick.position));
@@ -319,7 +304,7 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
       ctx.fillText(endLabel, right, height - 6);
     }
 
-    if (coordinates.length > 1) drawPriceLine(plotTop, bottom);
+    if (coordinates.length > 1) drawPriceLine();
     if (coordinates.length > 1 && coordinates.length < 24) {
       for (const coordinate of coordinates) drawPoint(coordinate, 2.4);
     }
@@ -329,7 +314,7 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
       ctx.beginPath();
       ctx.moveTo(point.x, top);
       ctx.lineTo(point.x, bottom);
-      ctx.strokeStyle = chartColors.muted;
+      ctx.strokeStyle = chartStyle.getPropertyValue('--muted').trim();
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 4]);
       ctx.stroke();
@@ -340,20 +325,9 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
     }
   }
 
-  function drawPriceLine(top, bottom) {
+  function drawPriceLine() {
     const [first] = coordinates;
-    const last = coordinates.at(-1);
-    const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-    gradient.addColorStop(0, chartColors.fill);
-    gradient.addColorStop(1, chartColors.transparent);
-    ctx.fillStyle = gradient;
-    ctx.beginPath();
-    ctx.moveTo(first.x, bottom);
-    for (const {x, y} of coordinates) ctx.lineTo(x, y);
-    ctx.lineTo(last.x, bottom);
-    ctx.fill();
-
-    ctx.strokeStyle = chartColors.line;
+    ctx.strokeStyle = chartStyle.getPropertyValue('--accent').trim();
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -366,9 +340,9 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
   function drawPoint(point, radius) {
     ctx.beginPath();
     ctx.arc(point.x, point.y, radius, 0, 2 * Math.PI);
-    ctx.fillStyle = chartColors.line;
+    ctx.fillStyle = chartStyle.getPropertyValue('--accent').trim();
     ctx.fill();
-    ctx.strokeStyle = chartColors.pointBorder;
+    ctx.strokeStyle = chartStyle.getPropertyValue('--surface').trim();
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
@@ -411,7 +385,7 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
 
   function populateSelectors() {
     for (const [index, select] of selects.entries()) {
-      const placeholder = node('option', null, index === 0 ? 'Select asset' : 'Select second asset');
+      const placeholder = node('option', null, index === 0 ? 'Base asset' : 'Quote asset');
       placeholder.value = '';
       placeholder.disabled = true;
       const options = Array.from(catalogue.values(), (asset) => {
@@ -522,6 +496,7 @@ export function createMarkets({onPairChange = () => {}, onUsePair = () => {}} = 
     selectPoint(next[event.key]);
   });
   new ResizeObserver(scheduleChart).observe(canvas);
+  document.fonts.ready.then(scheduleChart);
   setAssets([]);
   return {setAssets, setTrades, setPair, setLoadState};
 }

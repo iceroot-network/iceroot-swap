@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>IceRoot Swap</title>
+  <meta name="theme-color" content="#07121b">
+  <link rel="icon" type="image/png" href="/brand/iceroot-symbol.png">
+  <link rel="stylesheet" href="/brand-fonts.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/demand.css">
   <script type="module" src="/app.mjs"></script>
@@ -12,131 +15,69 @@
   <a class="skip-link" href="#trade">Skip to trading</a>
   <header class="site-header">
     <div class="header-inner">
-      <a class="brand" href="#markets" aria-label="IceRoot Swap home"><span class="brand-mark" aria-hidden="true">✳︎</span><span>IceRoot <span class="brand-swap">Swap</span></span></a>
+      <a class="brand" href="#markets" aria-label="IceRoot Swap home"><img src="/brand/iceroot-wordmark.png" width="250" height="64" alt="IceRoot"><span class="brand-swap">Swap</span></a>
       <nav class="site-nav" aria-label="Sections">
         <a href="#markets">Markets</a>
         <a href="#assets">Assets</a>
-        <a href="#demand">Demand</a>
+        <a href="#demand">Interest</a>
         <a href="#trade">Trade</a>
       </nav>
       <div class="header-end">
         <div class="network"><span class="dot" aria-hidden="true"></span><span id="network">Connecting</span></div>
-        <a class="wallet-link" href="#wallet">Wallet <span aria-hidden="true">↘</span></a>
+        <a class="wallet-link" href="#wallet">Test wallet</a>
       </div>
     </div>
   </header>
   <main>
     <div class="intro" id="markets">
-      <div>
-        <h1>IceRoot markets</h1>
-        <p>Explore native assets and trade directly on IceRoot.</p>
-      </div>
+      <h1>Native markets</h1>
       <p id="chain-note" class="chain-note" role="status">Connecting to IceRoot…</p>
     </div>
     <div class="dashboard">
-      <section class="card market-card" aria-labelledby="market-title">
-        <div class="market-head">
-          <h2 id="market-title">Swap prices</h2>
-          <div class="market-pair" aria-label="Market pair">
-            <label class="sr-only" for="market-base">Base asset</label>
-            <select id="market-base"></select>
-            <span class="pair-divider" aria-hidden="true">/</span>
-            <label class="sr-only" for="market-quote">Quote asset</label>
-            <select id="market-quote"></select>
-          </div>
-        </div>
-        <div class="market-figures">
-          <div class="market-stat">
-            <span>Last execution price</span>
-            <strong id="market-price">—</strong>
-          </div>
-          <div class="market-stat market-stat-count">
-            <span>Finalized fills shown</span>
-            <strong id="market-count">—</strong>
-          </div>
-        </div>
-        <div class="chart-frame">
-          <canvas id="market-chart" aria-describedby="market-chart-note"></canvas>
-          <p id="market-legend" class="market-legend"></p>
-        </div>
-        <div class="market-caption">
-          <p id="market-chart-note" role="status">Loading finalized trades…</p>
-          <button id="market-use-pair" class="market-action" type="button" disabled>Trade this pair <span aria-hidden="true">↗</span></button>
-        </div>
-      </section>
-      <section id="trade" class="card trade-card" aria-labelledby="trade-title">
-        <div class="trade-heading"><h2 id="trade-title">Trade</h2></div>
-        <nav aria-label="Swap steps" class="steps">
-          <button data-tab="request" aria-pressed="true">Request quote</button>
-          <button data-tab="make" aria-pressed="false">Make quote</button>
-          <button data-tab="take" aria-pressed="false">Take quote</button>
-        </nav>
-        <div id="request" class="panel">
-          <h2>Request a quote</h2>
-          <p>Share the amounts you want to trade with a counterparty.</p>
-        </div>
-        <div id="make" class="panel" hidden>
-          <h2>Make a signed quote</h2>
-          <p>Set your terms or open a request. Anyone with the signed quote can accept before expiry.</p>
-          <label for="request-link">Request link <span class="muted">(optional)</span></label>
-          <div class="inline"><input id="request-link" type="text" spellcheck="false" autocomplete="off"><button id="load-request" class="secondary">Open</button></div>
-        </div>
-        <form id="terms" class="terms">
-          <div class="asset-field">
-            <label for="give-amount">You send</label>
-            <div class="asset-controls">
-              <input id="give-amount" inputmode="decimal" placeholder="0.00" required>
-              <select id="give-asset" aria-label="Asset you send"></select>
+      <div class="market-column">
+        <section class="card market-card" aria-labelledby="market-title">
+          <div class="market-head">
+            <h2 id="market-title">Price history</h2>
+            <div class="market-pair" aria-label="Market pair">
+              <label class="sr-only" for="market-base">Base asset</label>
+              <select id="market-base"></select>
+              <span class="pair-divider" aria-hidden="true">/</span>
+              <label class="sr-only" for="market-quote">Quote asset</label>
+              <select id="market-quote"></select>
             </div>
           </div>
-          <div class="asset-field">
-            <label for="want-amount">You receive</label>
-            <div class="asset-controls">
-              <input id="want-amount" inputmode="decimal" placeholder="0.00" required>
-              <select id="want-asset" aria-label="Asset you receive"></select>
+          <div class="market-figures">
+            <div class="market-stat">
+              <span>Last fill price</span>
+              <strong id="market-price">—</strong>
+            </div>
+            <div class="market-stat market-stat-count">
+              <span>Finalized fills shown</span>
+              <strong id="market-count">—</strong>
             </div>
           </div>
-          <div id="expiry" hidden>
-            <label for="expiry-blocks">Quote expires after this many blocks</label>
-            <input id="expiry-blocks" type="number" min="2" max="720" value="120" required>
+          <div class="chart-frame">
+            <canvas id="market-chart" aria-describedby="market-chart-note" hidden></canvas>
+            <p id="market-legend" class="market-legend" hidden></p>
           </div>
-          <button id="terms-action" class="primary" disabled>Create request link</button>
-        </form>
-        <div id="share" class="panel share" hidden>
-          <label id="share-label" for="share-link">Share link</label>
-          <div class="inline"><input id="share-link" type="text" readonly><button id="copy-link" class="secondary">Copy</button></div>
-          <p id="share-note"></p>
-        </div>
-        <div id="take" class="panel" hidden>
-          <h2>Take a signed quote</h2>
-          <p>Review what you send, what you receive, and the ROOT network fee.</p>
-          <form id="take-form">
-            <label for="quote-link">Signed quote link</label>
-            <div class="inline"><input id="quote-link" type="text" spellcheck="false" autocomplete="off" required><button id="review" class="secondary">Review</button></div>
-          </form>
-          <div id="review-panel" class="review" hidden>
-            <dl>
-              <div><dt>You send</dt><dd id="take-send"></dd></div>
-              <div><dt>You receive</dt><dd id="take-receive"></dd></div>
-              <div><dt>Network fee</dt><dd id="take-fee"></dd></div>
-              <div><dt>Expires at block</dt><dd id="take-expiry"></dd></div>
-              <div><dt>Maker</dt><dd id="take-maker" class="identifier"></dd></div>
-            </dl>
-            <details><summary>Asset IDs</summary><dl>
-              <div><dt>Send</dt><dd id="take-send-id" class="identifier"></dd></div>
-              <div><dt>Receive</dt><dd id="take-receive-id" class="identifier"></dd></div>
-            </dl></details>
-            <button id="submit" class="primary">Sign and send swap</button>
+          <div class="market-caption">
+            <p id="market-chart-note" role="status">Loading finalized trades…</p>
+            <button id="market-use-pair" class="market-action" type="button" disabled>Trade this pair <span aria-hidden="true">↗</span></button>
           </div>
-        </div>
-        <p id="trade-message" class="message" role="status"></p>
-        <div id="activity" class="panel activity" hidden>
-          <h2 id="activity-state"></h2>
-          <p id="activity-note"></p>
-          <p class="identifier" id="activity-hash"></p>
-        </div>
-      </section>
-      <div class="discovery">
+        </section>
+        <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
+          <div class="section-head assets-heading">
+            <h2 id="assets-title">Native assets</h2>
+            <label class="token-search">
+              <span aria-hidden="true" class="search-mark"></span>
+              <span class="sr-only">Search assets</span>
+              <input id="token-search" type="search" placeholder="Search assets" autocomplete="off">
+            </label>
+          </div>
+          <ul id="token-list" class="token-list" aria-label="Native assets" aria-live="polite">
+            <li class="list-note">Loading assets…</li>
+          </ul>
+        </section>
         <section id="demand" class="card panel demand-card" aria-labelledby="demand-title">
           <div class="demand-head">
             <h2 id="demand-title">Buy interest</h2>
@@ -152,28 +93,84 @@
               </select>
               <button id="demand-submit" class="primary" type="submit" disabled>Publish interest</button>
             </div>
-            <p id="demand-privacy">Publishing adds your signal to the public count. It shares no wallet address, amount, or quote.</p>
+            <p id="demand-privacy">The public feed shows a count per asset. Your wallet address, amount, and quote stay private.</p>
             <p id="demand-feedback" class="message" role="status"></p>
           </form>
         </section>
-        <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
-          <div class="section-head assets-heading">
-            <h2 id="assets-title">Native assets</h2>
-            <label class="token-search">
-              <span aria-hidden="true" class="search-mark"></span>
-              <span class="sr-only">Search assets</span>
-              <input id="token-search" type="search" placeholder="Search assets" autocomplete="off">
-            </label>
-          </div>
-          <ul id="token-list" class="token-list" aria-label="Native assets" aria-live="polite">
-            <li class="list-note">Loading assets…</li>
-          </ul>
-        </section>
       </div>
-      <div class="dashboard-side">
+      <div class="trade-column">
+        <section id="trade" class="card trade-card" aria-labelledby="trade-title">
+          <div class="trade-heading"><h2 id="trade-title">Trade</h2></div>
+          <nav aria-label="Swap steps" class="steps">
+            <button data-tab="request" aria-pressed="true">Request quote</button>
+            <button data-tab="make" aria-pressed="false">Make quote</button>
+            <button data-tab="take" aria-pressed="false">Take quote</button>
+          </nav>
+          <div id="request" class="panel">
+            <p>Choose the amounts, then share the request link with a counterparty.</p>
+          </div>
+          <div id="make" class="panel" hidden>
+            <p>Set your terms or open a request. Anyone with the signed link can accept your quote before it expires.</p>
+            <label for="request-link">Request link <span class="muted">(optional)</span></label>
+            <div class="inline"><input id="request-link" type="text" spellcheck="false" autocomplete="off"><button id="load-request" class="secondary">Open</button></div>
+          </div>
+          <form id="terms" class="terms">
+            <div class="asset-field">
+              <label for="give-amount">You send</label>
+              <div class="asset-controls">
+                <input id="give-amount" inputmode="decimal" placeholder="0.00" required>
+                <select id="give-asset" aria-label="Asset you send"></select>
+              </div>
+            </div>
+            <div class="asset-field">
+              <label for="want-amount">You receive</label>
+              <div class="asset-controls">
+                <input id="want-amount" inputmode="decimal" placeholder="0.00" required>
+                <select id="want-asset" aria-label="Asset you receive"><option value="" disabled selected>Select asset</option></select>
+              </div>
+            </div>
+            <div id="expiry" hidden>
+              <label for="expiry-blocks">Quote expiry (blocks)</label>
+              <input id="expiry-blocks" type="number" min="2" max="720" value="120" required>
+            </div>
+            <button id="terms-action" class="primary" disabled>Create request link</button>
+          </form>
+          <div id="share" class="panel share" hidden>
+            <label id="share-label" for="share-link">Share link</label>
+            <div class="inline"><input id="share-link" type="text" readonly><button id="copy-link" class="secondary">Copy</button></div>
+            <p id="share-note"></p>
+          </div>
+          <div id="take" class="panel" hidden>
+            <p>Paste a signed quote to review both amounts and the network fee in ROOT.</p>
+            <form id="take-form">
+              <label for="quote-link">Signed quote link</label>
+              <div class="inline"><input id="quote-link" type="text" spellcheck="false" autocomplete="off" required><button id="review" class="secondary">Review</button></div>
+            </form>
+            <div id="review-panel" class="review" hidden>
+              <dl>
+                <div><dt>You send</dt><dd id="take-send"></dd></div>
+                <div><dt>You receive</dt><dd id="take-receive"></dd></div>
+                <div><dt>Network fee</dt><dd id="take-fee"></dd></div>
+                <div><dt>Expires at block</dt><dd id="take-expiry"></dd></div>
+                <div><dt>Maker</dt><dd id="take-maker" class="identifier"></dd></div>
+              </dl>
+              <details><summary>Asset IDs</summary><dl>
+                <div><dt>Send</dt><dd id="take-send-id" class="identifier"></dd></div>
+                <div><dt>Receive</dt><dd id="take-receive-id" class="identifier"></dd></div>
+              </dl></details>
+              <button id="submit" class="primary">Sign and send swap</button>
+            </div>
+          </div>
+          <p id="trade-message" class="message" role="status"></p>
+          <div id="activity" class="panel activity" hidden>
+            <h2 id="activity-state"></h2>
+            <p id="activity-note"></p>
+            <p class="identifier" id="activity-hash"></p>
+          </div>
+        </section>
         <section id="wallet" class="card panel wallet" aria-labelledby="wallet-title">
           <h2 id="wallet-title">Test wallet</h2>
-          <p>Use a disposable wallet. Reloading or closing this tab discards its key.</p>
+          <p>This wallet lives in this tab. Reloading or closing it discards the key.</p>
           <button id="create-wallet" class="secondary" disabled>Create test wallet</button>
           <div id="wallet-open" hidden>
             <strong>Wallet address</strong>
