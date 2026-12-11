@@ -6,7 +6,7 @@ The browser creates disposable, single-key test wallets with the ML-DSA codec an
 
 ## Run against public testnet
 
-Prerequisites are Node.js 22 or newer, Rust 1.98, the Rust WebAssembly target, and the matching wasm-bindgen CLI.
+Prerequisites are Node.js 22.13 or newer, Rust 1.98, the Rust WebAssembly target, and the matching wasm-bindgen CLI.
 
 ```sh
 npm ci
@@ -33,6 +33,7 @@ The test signer accepts the pinned public testnet genesis or an explicitly confi
 | `SWAP_RELAY_URL` | `https://api-testnet.iceroot.com/api`. Required on devnet. |
 | `SWAP_INDEXER_URL` | `https://api-testnet.iceroot.com/indexer/api`. Required on devnet. |
 | `SWAP_FEED_URL` | `/v1/swaps`. Optionally set the full URL of a compatible IceRoot history feed. |
+| `SWAP_DEMAND_DB` | `.local/demand.sqlite`. Use a persistent path for a hosted instance, or `:memory:` for disposable tests. |
 
 Serve an instance over HTTPS when other users access it. The relay and indexer should both have swaps and finality enabled. The service verifies that both upstreams report the configured chain identity. A host can customize the HTML, CSS, and browser interface independently of Heartwood.
 
@@ -46,7 +47,15 @@ curl 'http://127.0.0.1:3400/v1/swaps?limit=10'
 
 The app checks the indexer separately for a submitted swap and shows inclusion and finality as distinct states. If a previously visible inclusion disappears from the indexed chain, the app reports that change. The app relies on the configured IceRoot endpoints for its view of the canonical chain and finality.
 
-The markets page charts the price paid in the quote asset per unit of the base asset. It uses finalized swaps in either direction and starts with the latest 100 finalized swaps across the chain. Use **Load older swaps** to extend that window. The asset list is searchable by name, symbol, or asset ID, and its fill counts use the same loaded history. Quote requests are shared through private links, so the feed can show completed trades but cannot measure open demand.
+The markets page charts the price paid in the quote asset per unit of the base asset. It uses finalized swaps in either direction and starts with the latest 100 finalized swaps across the chain. Use **Load older swaps** to extend that window. The asset list is searchable by name, symbol, or asset ID, and its fill counts use the same loaded history.
+
+## Buy interest
+
+Choose a native asset in **Buy interest** and click **Publish interest** to add a signal to the public 24-hour count. Each signal expires 24 hours after submission. Submitting again from the same browser for the same asset during that window leaves the count and expiry unchanged. The board measures voluntary signals. Browser storage resets or additional browsers can generate new signals, so use these counts as an indication of interest.
+
+The app generates a random identifier for each asset and chain only when a signal is published. It stores a hash of that identifier with the asset, chain, and expiry on the server, and prunes expired records when the board is read or updated. Wallet addresses, amounts, and private quote links stay out of the demand feed. All of this happens off-chain.
+
+`GET /v1/demand` returns the chain identity, an `as_of` timestamp in milliseconds, the 24-hour window, and an array of `{asset_id, count}` entries. Counts belong to the app instance that receives the signals. A self-hosted instance uses its own database and applies a basic write limit.
 
 ## Quotes and liquidity
 

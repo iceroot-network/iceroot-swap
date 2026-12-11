@@ -3,9 +3,10 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { makeServer, readConfig } from '../server.mjs';
 
-const config = readConfig();
+const config = readConfig({SWAP_DEMAND_DB: ':memory:'});
 const hash = '2'.repeat(64);
 const offerId = '7'.repeat(64);
+const assetId = '1'.repeat(64);
 const row = {
   offer_id: offerId,
   transaction_identifier: {hash},
@@ -35,6 +36,10 @@ async function setup(t, changes = {}) {
         model.rows.filter((swap) => swap.block_identifier.index <= input.max_block &&
           swap.block_identifier.index >= input.min_block && (!input.offer_id || input.offer_id === swap.offer_id));
       return reply({swaps: rows, total_count: rows.length});
+    }
+    if (url.endsWith('/asset')) {
+      if (input.asset_id !== assetId) return reply({message: 'Asset not found'}, 404);
+      return reply({asset: {currency: {metadata: {asset_id: assetId}}}});
     }
     if (url.endsWith('/transaction/submit')) {
       return reply({accepted: [], invalid: [{error: {details: {refusal: 'offer_nonce_mismatch'}}}]}, 422);
@@ -98,4 +103,51 @@ test('relay forwards only SWAP envelopes and preserves consensus refusals', asyn
   assert.equal(refused.status, 422);
   assert.equal((await refused.json()).invalid[0].error.details.refusal, 'offer_nonce_mismatch');
   assert.deepEqual(calls.at(-1).input.transactions, [{signed_transaction: transaction}]);
+});
+
+test('the demand feed counts explicit signals by asset without returning browser tokens', async (t) => {
+  const {get, calls} = await setup(t);
+  const browserId = 'b'.repeat(32);
+  const before = await get('/v1/demand');
+  assert.deepEqual((await before.json()).signals, []);
+  assert.equal(calls.length, 0);
+
+  const post = (browser_id) => get('/v1/demand', {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({asset_id: assetId, browser_id}),
+  });
+  const first = await post(browserId);
+  assert.equal(first.status, 201);
+  const {expires_at} = await first.json();
+  const duplicate = await post(browserId);
+  assert.equal(duplicate.status, 200);
+  assert.deepEqual(await duplicate.json(), {counted: false, expires_at});
+  assert.equal((await post('c'.repeat(32))).status, 201);
+  assert.deepEqual(calls.at(-1).input, {
+    network_identifier: {blockchain: 'iceroot', network: 'testnet'}, asset_id: assetId,
+  });
+  const response = await get('/v1/demand');
+  assert.equal(response.headers.get('access-control-allow-origin'), '*');
+  const snapshot = await response.json();
+  assert.deepEqual(Object.keys(snapshot).sort(), ['as_of', 'chain_id', 'genesis_hash', 'signals', 'window_hours']);
+  assert.equal(snapshot.genesis_hash, config.genesisHash);
+  assert.equal(snapshot.window_hours, 24);
+  assert.deepEqual(snapshot.signals, [{asset_id: assetId, count: 2}]);
+});
+
+test('only a known asset and a browser token are accepted for demand writes', async (t) => {
+  const {get, calls} = await setup(t);
+  const body = {asset_id: assetId, browser_id: 'b'.repeat(32)};
+  const post = (payload, headers = {}) => get('/v1/demand', {
+    method: 'POST',
+    headers: {'content-type': 'application/json', ...headers},
+    body: JSON.stringify(payload),
+  });
+  assert.equal((await post(body, {'sec-fetch-site': 'cross-site'})).status, 403);
+  assert.equal((await post({...body, amount: '100'})).status, 400);
+  assert.equal((await post({...body, browser_id: 'invalid'})).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await post({...body, asset_id: '0'.repeat(64)})).status, 404);
+  assert.deepEqual((await (await get('/v1/demand')).json()).signals, []);
 });

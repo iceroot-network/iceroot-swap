@@ -1,5 +1,6 @@
 import { ROOT, assetId, checkFunds, fromUnits, makeQuoteLink, makeRequestLink, readLink, toUnits } from './protocol.mjs';
 import { createMarkets } from './markets.mjs';
+import { createDemand } from './demand.mjs';
 
 const el = (id) => document.getElementById(id);
 const currencies = new Map();
@@ -33,6 +34,24 @@ const markets = createMarkets({
     want.value = base;
     el('trade').scrollIntoView({block: 'start'});
     el('give-amount').focus({preventScroll: true});
+  },
+});
+
+const demand = createDemand({
+  scope: () => chain?.genesisHash,
+  async read() {
+    const result = await api('/v1/demand');
+    if (result.genesis_hash !== chain.genesisHash || result.chain_id !== chain.chainId) {
+      throw new Error('The interest board belongs to a different chain');
+    }
+    return result;
+  },
+  publish(payload) {
+    return api('/v1/demand', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
   },
 });
 
@@ -122,7 +141,9 @@ function addAsset(asset) {
 }
 
 function showAssets() {
-  markets.setAssets([...assets.values()]);
+  const records = [...assets.values()];
+  markets.setAssets(records);
+  demand.setAssets(records);
 }
 
 async function lookupCurrency(id) {
@@ -412,6 +433,7 @@ async function boot() {
   await Promise.all([
     refreshChain(),
     refreshHistory(),
+    demand.refresh(),
     loadAssets().catch(() => {
       if (!assets.size) el('token-list').firstElementChild.textContent = 'The asset list is temporarily unavailable.';
     }),

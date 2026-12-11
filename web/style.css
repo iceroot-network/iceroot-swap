@@ -104,7 +104,7 @@ main { padding: 52px 0 72px; }
 }
 .market-card { grid-area: market; }
 .trade-card { grid-area: trade; }
-.assets-card { grid-area: assets; }
+.discovery { grid-area: assets; display: grid; gap: 16px; min-width: 0; }
 .dashboard-side { grid-area: side; display: grid; gap: 16px; min-width: 0; }
 .panel { padding: 20px; }
 h2 { font-size: 20px; line-height: 1.2; font-weight: 695; letter-spacing: -.045em; }

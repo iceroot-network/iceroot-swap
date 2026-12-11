@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>IceRoot Swap</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/demand.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
@@ -15,6 +16,7 @@
       <nav class="site-nav" aria-label="Sections">
         <a href="#markets">Markets</a>
         <a href="#assets">Assets</a>
+        <a href="#demand">Demand</a>
         <a href="#trade">Trade</a>
       </nav>
       <div class="header-end">
@@ -134,19 +136,40 @@
           <p class="identifier" id="activity-hash"></p>
         </div>
       </section>
-      <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
-        <div class="section-head assets-heading">
-          <h2 id="assets-title">Native assets</h2>
-          <label class="token-search">
-            <span aria-hidden="true" class="search-mark"></span>
-            <span class="sr-only">Search assets</span>
-            <input id="token-search" type="search" placeholder="Search assets" autocomplete="off">
-          </label>
-        </div>
-        <ul id="token-list" class="token-list" aria-label="Native assets" aria-live="polite">
-          <li class="list-note">Loading assets…</li>
-        </ul>
-      </section>
+      <div class="discovery">
+        <section id="demand" class="card panel demand-card" aria-labelledby="demand-title">
+          <div class="demand-head">
+            <h2 id="demand-title">Buy interest</h2>
+            <button id="demand-refresh" class="secondary" type="button" disabled>Refresh</button>
+          </div>
+          <p id="demand-state" role="status">Loading interest…</p>
+          <ul id="demand-chart" aria-label="Buy interest by asset"></ul>
+          <form id="demand-form" aria-describedby="demand-privacy">
+            <label for="demand-asset">Asset you want to buy</label>
+            <div class="demand-controls">
+              <select id="demand-asset" required disabled>
+                <option value="">Choose an asset</option>
+              </select>
+              <button id="demand-submit" class="primary" type="submit" disabled>Publish interest</button>
+            </div>
+            <p id="demand-privacy">Publishing adds your signal to the public count. It shares no wallet address, amount, or quote.</p>
+            <p id="demand-feedback" class="message" role="status"></p>
+          </form>
+        </section>
+        <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
+          <div class="section-head assets-heading">
+            <h2 id="assets-title">Native assets</h2>
+            <label class="token-search">
+              <span aria-hidden="true" class="search-mark"></span>
+              <span class="sr-only">Search assets</span>
+              <input id="token-search" type="search" placeholder="Search assets" autocomplete="off">
+            </label>
+          </div>
+          <ul id="token-list" class="token-list" aria-label="Native assets" aria-live="polite">
+            <li class="list-note">Loading assets…</li>
+          </ul>
+        </section>
+      </div>
       <div class="dashboard-side">
         <section id="wallet" class="card panel wallet" aria-labelledby="wallet-title">
           <h2 id="wallet-title">Test wallet</h2>

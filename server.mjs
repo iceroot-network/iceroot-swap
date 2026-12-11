@@ -1,16 +1,24 @@
 import { createServer } from 'node:http';
+import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createDemandStore, DemandCapacityError } from './demand-store.mjs';
 
 const TESTNET_GENESIS = '355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454';
 const HEX_ID = /^[0-9a-f]{64}$/;
+const BROWSER_ID = /^[0-9a-f]{32}$/;
 const ADDRESS = /^tice1[0-9a-z]{58}$/;
+const DEMAND_WINDOW_MS = 60_000;
+const DEMAND_WRITES_PER_MINUTE = 120;
 const WEB = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.mjs': ['app.mjs', 'text/javascript; charset=utf-8'],
   '/markets.mjs': ['markets.mjs', 'text/javascript; charset=utf-8'],
   '/market-data.mjs': ['market-data.mjs', 'text/javascript; charset=utf-8'],
+  '/demand.css': ['demand.css', 'text/css; charset=utf-8'],
+  '/demand.mjs': ['demand.mjs', 'text/javascript; charset=utf-8'],
   '/protocol.mjs': ['protocol.mjs', 'text/javascript; charset=utf-8'],
   '/signer/swap_signer.js': ['signer/swap_signer.js', 'text/javascript; charset=utf-8'],
   '/signer/swap_signer_bg.wasm': ['signer/swap_signer_bg.wasm', 'application/wasm'],
@@ -48,6 +56,7 @@ export function readConfig(env = process.env) {
     relay: apiBase(env.SWAP_RELAY_URL ?? 'https://api-testnet.iceroot.com/api', 'SWAP_RELAY_URL'),
     indexer: apiBase(env.SWAP_INDEXER_URL ?? 'https://api-testnet.iceroot.com/indexer/api', 'SWAP_INDEXER_URL'),
     feed,
+    demandDb: env.SWAP_DEMAND_DB ?? '.local/demand.sqlite',
   };
 }
 
@@ -57,14 +66,17 @@ function writeJson(response, status, body, publicFeed = false) {
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request) {
+async function readJson(request, maxLength = 68000) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw new HttpError(415, 'Send application/json');
+  }
+  if (Number(request.headers['content-length']) > maxLength) {
+    throw new HttpError(413, 'Request body too large');
   }
   let body = '';
   for await (const chunk of request.setEncoding('utf8')) {
     body += chunk;
-    if (body.length > 68000) throw new HttpError(413, 'Request body too large');
+    if (body.length > maxLength) throw new HttpError(413, 'Request body too large');
   }
   try {
     return JSON.parse(body);
@@ -116,6 +128,24 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     displayName: config.displayName,
   };
   const network_identifier = {blockchain: 'iceroot', network: config.network};
+  const demandDb = config.demandDb ?? ':memory:';
+  if (demandDb !== ':memory:') mkdirSync(dirname(demandDb), {recursive: true, mode: 0o700});
+  const demand = createDemandStore(demandDb);
+  let demandWindowStart = Date.now();
+  let demandWrites = 0;
+
+  function limitDemandWrites(response) {
+    const now = Date.now();
+    if (now < demandWindowStart || now - demandWindowStart >= DEMAND_WINDOW_MS) {
+      demandWindowStart = now;
+      demandWrites = 0;
+    }
+    if (demandWrites >= DEMAND_WRITES_PER_MINUTE) {
+      response.setHeader('Retry-After', String(Math.ceil((demandWindowStart + DEMAND_WINDOW_MS - now) / 1000)));
+      throw new HttpError(429, 'Too many interest submissions. Try again shortly.');
+    }
+    demandWrites++;
+  }
 
   async function upstream(base, path, values = {}, acceptRefusal = false) {
     let reply;
@@ -156,6 +186,12 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     return {height, finalizedHeight: validFinality ? finalizedHeight : null};
   }
 
+  async function assetDetails(asset_id) {
+    await status(config.relay, false);
+    const {data} = await upstream(config.relay, '/asset', {asset_id});
+    return data.asset;
+  }
+
   async function swaps(query, finalizedOnly) {
     const filters = historyFilters(query);
     const [index, relay] = await Promise.all([
@@ -181,7 +217,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     };
   }
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -194,9 +230,36 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
       const url = new URL(request.url, 'http://local');
       const {pathname, searchParams} = url;
       const method = request.method;
-      publicFeed = pathname === '/v1/swaps';
-      if (method === 'GET' && publicFeed) {
+      publicFeed = method === 'GET' && (pathname === '/v1/swaps' || pathname === '/v1/demand');
+      if (method === 'GET' && pathname === '/v1/swaps') {
         return writeJson(response, 200, await swaps(searchParams, true), true);
+      }
+      if (method === 'GET' && pathname === '/v1/demand') {
+        return writeJson(response, 200, {
+          genesis_hash: network.genesisHash,
+          chain_id: network.chainId,
+          ...demand.snapshot(network.genesisHash),
+        }, true);
+      }
+      if (method === 'POST' && pathname === '/v1/demand') {
+        const site = request.headers['sec-fetch-site'];
+        if (site && site !== 'same-origin' && site !== 'none') {
+          throw new HttpError(403, 'Publish interest from the IceRoot Swap page');
+        }
+        const payload = await readJson(request, 512);
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+            Object.keys(payload).some((key) => key !== 'asset_id' && key !== 'browser_id')) {
+          throw new HttpError(400, 'Expected an asset ID and browser token');
+        }
+        const id = parameter(payload.asset_id, HEX_ID, 'asset ID');
+        const token = parameter(payload.browser_id, BROWSER_ID, 'browser token');
+        limitDemandWrites(response);
+        const asset = await assetDetails(id);
+        if (asset?.currency?.metadata?.asset_id !== id) {
+          throw new HttpError(502, 'IceRoot endpoint returned a different asset');
+        }
+        const result = demand.record(network.genesisHash, id, token);
+        return writeJson(response, result.counted ? 201 : 200, result);
       }
       if (method === 'GET' && pathname === '/v1/config') {
         return writeJson(response, 200, {...network, feed: config.feed});
@@ -214,9 +277,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
       }
       if (method === 'GET' && pathname === '/v1/asset') {
         const asset_id = parameter(searchParams.get('id'), HEX_ID, 'asset ID');
-        await status(config.relay, false);
-        const {data} = await upstream(config.relay, '/asset', {asset_id});
-        return writeJson(response, 200, data.asset);
+        return writeJson(response, 200, await assetDetails(asset_id));
       }
       if (method === 'GET' && pathname === '/v1/account') {
         const address = parameter(searchParams.get('address'), ADDRESS, 'address');
@@ -266,12 +327,17 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
       }
       throw new HttpError(404, 'Route not found');
     } catch (error) {
+      if (error instanceof DemandCapacityError) {
+        return writeJson(response, 503, {error: 'Interest board is full. Try again after older signals expire.'});
+      }
       if (error.code === 'ENOENT') return writeJson(response, 404, {error: 'Run npm run build to enable the test signer'});
       return writeJson(response, error.status ?? 500, {
         error: error instanceof HttpError ? error.message : 'Swap service unavailable',
       }, publicFeed);
     }
   });
+  server.once('close', () => demand.close());
+  return server;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
