@@ -1,7 +1,9 @@
 import { ROOT, assetId, checkFunds, fromUnits, makeQuoteLink, makeRequestLink, readLink, toUnits } from './protocol.mjs';
+import { createMarkets } from './markets.mjs';
 
 const el = (id) => document.getElementById(id);
 const currencies = new Map();
+const assets = new Map();
 const give = el('give-asset');
 const want = el('want-asset');
 const tradeMessage = el('trade-message');
@@ -14,7 +16,25 @@ let tab = 'request';
 let review;
 let activity;
 let historyOffset;
+let historyHeight;
+let historyRows = [];
+let historyLoad;
 let busy = false;
+
+const markets = createMarkets({
+  onUsePair(base, quote) {
+    if (busy || !currencies.has(base) || !currencies.has(quote)) return;
+    selectTab('request');
+    if (give.value !== quote || want.value !== base) {
+      el('give-amount').value = '';
+      el('want-amount').value = '';
+    }
+    give.value = quote;
+    want.value = base;
+    el('trade').scrollIntoView({block: 'start'});
+    el('give-amount').focus({preventScroll: true});
+  },
+});
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -52,6 +72,8 @@ function updateButtons() {
   el('create-wallet').disabled = busy || !chain;
   el('review').disabled = busy || !wallet;
   el('submit').disabled = busy || !review;
+  el('refresh-history').disabled = busy || !chain || Boolean(historyLoad);
+  el('more-history').disabled = busy || Boolean(historyLoad);
 }
 
 function selectTab(next) {
@@ -80,6 +102,7 @@ function addCurrency(currency) {
   const id = assetId(currency);
   if (!id || currencies.has(id)) return;
   currencies.set(id, currency);
+  if (!assets.has(id)) assets.set(id, {currency});
   for (const select of [give, want]) {
     const option = document.createElement('option');
     option.value = id;
@@ -91,11 +114,23 @@ function addCurrency(currency) {
   updateButtons();
 }
 
+function addAsset(asset) {
+  const id = assetId(asset?.currency);
+  if (!id) return;
+  assets.set(id, asset);
+  addCurrency(asset.currency);
+}
+
+function showAssets() {
+  markets.setAssets([...assets.values()]);
+}
+
 async function lookupCurrency(id) {
   if (!currencies.has(id)) {
     const asset = await api('/v1/asset?id=' + id);
     if (assetId(asset.currency) !== id) throw new Error('IceRoot returned a different asset');
-    addCurrency(asset.currency);
+    addAsset(asset);
+    showAssets();
   }
   return currencies.get(id);
 }
@@ -133,6 +168,7 @@ async function refreshChain() {
   const features = chainStatus.swapsEnabled ? '' : ' · Native swaps unavailable';
   el('chain-note').textContent = 'Block ' + chainStatus.height + ' · Finalized through ' +
     chainStatus.finalizedHeight + start + features;
+  el('chain-note').dataset.error = 'false';
   return chainStatus;
 }
 
@@ -262,7 +298,7 @@ async function refreshActivity() {
     el('activity-state').textContent = 'Finalized';
     el('activity-note').textContent = 'Both sides settled in block ' + state.swap.block_identifier.index + '.';
     activity = undefined;
-    await Promise.all([refreshWallet(), loadHistory(0)]);
+    await Promise.all([refreshWallet(), refreshHistory()]);
   } else if (state.state === 'included') {
     tracked.seen = true;
     el('activity-state').textContent = 'Included · awaiting finality';
@@ -290,6 +326,7 @@ async function refreshWallet() {
     balances.append(row);
     addCurrency(balance.currency);
   }
+  showAssets();
   if (!details.exists) {
     notify(walletMessage, 'Fund this address with test ROOT to trade.');
   } else {
@@ -297,29 +334,69 @@ async function refreshWallet() {
   }
 }
 
-async function loadHistory(offset) {
+async function readHistory(offset) {
   const url = new URL(chain.feed, location.origin);
-  url.searchParams.set('limit', '10');
+  url.searchParams.set('limit', '100');
   url.searchParams.set('offset', String(offset));
+  if (offset > 0 && Number.isSafeInteger(historyHeight)) {
+    url.searchParams.set('max_block', String(historyHeight));
+  }
   const history = await api(url);
   if (history.genesis_hash !== chain.genesisHash || history.chain_id !== chain.chainId) {
     throw new Error('The trade feed belongs to a different chain');
   }
-  const list = el('history');
-  if (offset === 0) list.replaceChildren();
-  for (const swap of history.swaps) {
-    const row = document.createElement('li');
-    row.textContent = amountText(swap.gave.value, swap.gave.currency) + ' ↔ ' +
-      amountText(swap.wanted.value, swap.wanted.currency);
-    const block = document.createElement('small');
-    block.textContent = 'Block ' + swap.block_identifier.index;
-    block.title = swap.transaction_identifier.hash;
-    row.append(block);
-    list.append(row);
+  if (!Array.isArray(history.swaps) || !Number.isSafeInteger(history.finalized_height) ||
+      history.finalized_height < 1) {
+    throw new Error('The trade feed did not report finalized swaps');
   }
-  el('history-note').textContent = list.childElementCount ? '' : 'No finalized trades yet.';
-  historyOffset = history.next_offset;
+  const boundary = offset > 0 ? Math.min(historyHeight, history.finalized_height) : history.finalized_height;
+  const rows = history.swaps.filter((swap) => Number.isSafeInteger(swap.block_identifier?.index) &&
+    swap.block_identifier.index > 0 && swap.block_identifier.index <= boundary);
+  if (offset === 0) historyHeight = boundary;
+  historyOffset = Number.isSafeInteger(history.next_offset) && history.next_offset > offset
+    ? history.next_offset : null;
+  historyRows = offset === 0 ? rows : [...historyRows, ...rows];
+  for (const swap of rows) {
+    addCurrency(swap.gave?.currency);
+    addCurrency(swap.wanted?.currency);
+  }
+  showAssets();
+  markets.setTrades(historyRows, {totalCount: history.total_count, nextOffset: historyOffset});
   el('more-history').hidden = historyOffset === null;
+  notify(el('history-note'), '');
+}
+
+async function loadHistory(offset) {
+  if (historyLoad) return historyLoad;
+  historyLoad = readHistory(offset);
+  updateButtons();
+  try {
+    await historyLoad;
+  } catch (error) {
+    if (offset === 0) markets.setLoadState('error');
+    throw error;
+  } finally {
+    historyLoad = undefined;
+    updateButtons();
+  }
+}
+
+async function refreshHistory() {
+  try {
+    await loadHistory(0);
+  } catch (error) {
+    notify(el('history-note'), error.message, true);
+  }
+}
+
+async function loadAssets() {
+  let offset = 0;
+  do {
+    const page = await api('/v1/assets?offset=' + offset);
+    for (const asset of page.assets) addAsset(asset);
+    showAssets();
+    offset = Number.isSafeInteger(page.next_offset) && page.next_offset > offset ? page.next_offset : null;
+  } while (offset !== null);
 }
 
 async function copy(text, message) {
@@ -334,15 +411,10 @@ async function boot() {
   updateButtons();
   await Promise.all([
     refreshChain(),
-    loadHistory(0).catch((error) => notify(el('history-note'), error.message, true)),
-    (async () => {
-      let offset = 0;
-      do {
-        const page = await api('/v1/assets?offset=' + offset);
-        for (const asset of page.assets) addCurrency(asset.currency);
-        offset = page.next_offset;
-      } while (Number.isSafeInteger(offset));
-    })(),
+    refreshHistory(),
+    loadAssets().catch(() => {
+      if (!assets.size) el('token-list').firstElementChild.textContent = 'The asset list is temporarily unavailable.';
+    }),
   ]);
   if (location.hash.startsWith('#quote=')) {
     selectTab('take');
@@ -385,6 +457,7 @@ el('create-wallet').addEventListener('click', () => run(async () => {
   await refreshWallet();
 }, walletMessage));
 el('more-history').addEventListener('click', () => run(() => loadHistory(historyOffset), el('history-note')));
+el('refresh-history').addEventListener('click', () => run(refreshHistory, el('history-note')));
 
 boot().catch((error) => notify(el('chain-note'), error.message, true));
 setInterval(async () => {

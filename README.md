@@ -46,6 +46,8 @@ curl 'http://127.0.0.1:3400/v1/swaps?limit=10'
 
 The app checks the indexer separately for a submitted swap and shows inclusion and finality as distinct states. If a previously visible inclusion disappears from the indexed chain, the app reports that change. The app relies on the configured IceRoot endpoints for its view of the canonical chain and finality.
 
+The markets page charts the price paid in the quote asset per unit of the base asset. It uses finalized swaps in either direction and starts with the latest 100 finalized swaps across the chain. Use **Load older swaps** to extend that window. The asset list is searchable by name, symbol, or asset ID, and its fill counts use the same loaded history. Quote requests are shared through private links, so the feed can show completed trades but cannot measure open demand.
+
 ## Quotes and liquidity
 
 Liquidity comes from the makers who provide quotes. Each quote names a fixed amount of two native assets. A smaller fill uses a new quote for the smaller amounts. Anyone with a valid signed quote can attempt to take it. Share it with the intended counterparty and use short expiry heights where practical.

@@ -8,18 +8,62 @@
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
+  <a class="skip-link" href="#trade">Skip to trading</a>
   <header class="site-header">
-    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✳</span> IceRoot <span>Swap</span></a>
-    <div class="network"><span class="dot"></span><span id="network">Connecting</span></div>
+    <div class="header-inner">
+      <a class="brand" href="#markets" aria-label="IceRoot Swap home"><span class="brand-mark" aria-hidden="true">✳︎</span><span>IceRoot <span class="brand-swap">Swap</span></span></a>
+      <nav class="site-nav" aria-label="Sections">
+        <a href="#markets">Markets</a>
+        <a href="#assets">Assets</a>
+        <a href="#trade">Trade</a>
+      </nav>
+      <div class="header-end">
+        <div class="network"><span class="dot" aria-hidden="true"></span><span id="network">Connecting</span></div>
+        <a class="wallet-link" href="#wallet">Wallet <span aria-hidden="true">↘</span></a>
+      </div>
+    </div>
   </header>
   <main>
-    <div class="intro">
-      <h1>Trade native assets</h1>
-      <p>Request a quote, share it directly, and settle both sides in one IceRoot transaction.</p>
+    <div class="intro" id="markets">
+      <div>
+        <h1>IceRoot markets</h1>
+        <p>Explore native assets and trade directly on IceRoot.</p>
+      </div>
+      <p id="chain-note" class="chain-note" role="status">Connecting to IceRoot…</p>
     </div>
-    <p id="chain-note" class="chain-note" role="status">Connecting to IceRoot…</p>
-    <div class="layout">
-      <section class="card trade-card" aria-label="Swap workspace">
+    <div class="dashboard">
+      <section class="card market-card" aria-labelledby="market-title">
+        <div class="market-head">
+          <h2 id="market-title">Swap prices</h2>
+          <div class="market-pair" aria-label="Market pair">
+            <label class="sr-only" for="market-base">Base asset</label>
+            <select id="market-base"></select>
+            <span class="pair-divider" aria-hidden="true">/</span>
+            <label class="sr-only" for="market-quote">Quote asset</label>
+            <select id="market-quote"></select>
+          </div>
+        </div>
+        <div class="market-figures">
+          <div class="market-stat">
+            <span>Last execution price</span>
+            <strong id="market-price">—</strong>
+          </div>
+          <div class="market-stat market-stat-count">
+            <span>Finalized fills shown</span>
+            <strong id="market-count">—</strong>
+          </div>
+        </div>
+        <div class="chart-frame">
+          <canvas id="market-chart" aria-describedby="market-chart-note"></canvas>
+          <p id="market-legend" class="market-legend"></p>
+        </div>
+        <div class="market-caption">
+          <p id="market-chart-note" role="status">Loading finalized trades…</p>
+          <button id="market-use-pair" class="market-action" type="button" disabled>Trade this pair <span aria-hidden="true">↗</span></button>
+        </div>
+      </section>
+      <section id="trade" class="card trade-card" aria-labelledby="trade-title">
+        <div class="trade-heading"><h2 id="trade-title">Trade</h2></div>
         <nav aria-label="Swap steps" class="steps">
           <button data-tab="request" aria-pressed="true">Request quote</button>
           <button data-tab="make" aria-pressed="false">Make quote</button>
@@ -90,10 +134,23 @@
           <p class="identifier" id="activity-hash"></p>
         </div>
       </section>
-      <aside>
-        <section class="card panel wallet" aria-labelledby="wallet-title">
+      <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
+        <div class="section-head assets-heading">
+          <h2 id="assets-title">Native assets</h2>
+          <label class="token-search">
+            <span aria-hidden="true" class="search-mark"></span>
+            <span class="sr-only">Search assets</span>
+            <input id="token-search" type="search" placeholder="Search assets" autocomplete="off">
+          </label>
+        </div>
+        <ul id="token-list" class="token-list" aria-label="Native assets" aria-live="polite">
+          <li class="list-note">Loading assets…</li>
+        </ul>
+      </section>
+      <div class="dashboard-side">
+        <section id="wallet" class="card panel wallet" aria-labelledby="wallet-title">
           <h2 id="wallet-title">Test wallet</h2>
-          <p>Create a disposable wallet in this tab. Closing or reloading it discards the key.</p>
+          <p>Use a disposable wallet. Reloading or closing this tab discards its key.</p>
           <button id="create-wallet" class="secondary" disabled>Create test wallet</button>
           <div id="wallet-open" hidden>
             <strong>Wallet address</strong>
@@ -108,14 +165,17 @@
         </section>
         <section class="card panel recent" aria-labelledby="history-title">
           <div class="section-head">
-            <h2 id="history-title">Finalized trades</h2>
-            <a id="feed-link" href="/v1/swaps" target="_blank" rel="noopener">JSON feed ↗</a>
+            <h2 id="history-title">Pair activity</h2>
+            <a id="feed-link" href="/v1/swaps" target="_blank" rel="noopener">JSON feed <span aria-hidden="true">↗</span></a>
           </div>
-          <p id="history-note" role="status">Loading history…</p>
-          <ul id="history" class="history"></ul>
-          <button id="more-history" class="secondary" hidden>Load more</button>
+          <ul id="market-activity" class="history" aria-label="Finalized trades for this pair"></ul>
+          <p id="history-note" class="message" role="status"></p>
+          <div class="history-actions">
+            <button id="refresh-history" class="secondary" type="button" disabled>Refresh</button>
+            <button id="more-history" class="secondary" type="button" hidden>Load older swaps</button>
+          </div>
         </section>
-      </aside>
+      </div>
     </div>
   </main>
 </body>

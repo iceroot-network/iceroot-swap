@@ -9,6 +9,8 @@ const WEB = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.mjs': ['app.mjs', 'text/javascript; charset=utf-8'],
+  '/markets.mjs': ['markets.mjs', 'text/javascript; charset=utf-8'],
+  '/market-data.mjs': ['market-data.mjs', 'text/javascript; charset=utf-8'],
   '/protocol.mjs': ['protocol.mjs', 'text/javascript; charset=utf-8'],
   '/signer/swap_signer.js': ['signer/swap_signer.js', 'text/javascript; charset=utf-8'],
   '/signer/swap_signer_bg.wasm': ['signer/swap_signer_bg.wasm', 'application/wasm'],
