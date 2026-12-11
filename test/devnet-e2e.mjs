@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium } from 'playwright';
+
+const base = process.env.SWAP_E2E_URL ?? 'http://127.0.0.1:3400';
+const relay = process.env.SWAP_RELAY_URL;
+const fixture = process.env.SWAP_DEVNET_WALLETS;
+if (!relay || !fixture || !['127.0.0.1', 'localhost'].includes(new URL(base).hostname) ||
+    !/^127\./.test(new URL(relay).hostname)) {
+  throw new Error('Provide local app/relay URLs and a disposable devnet genesis wallets file');
+}
+const network_identifier = {blockchain: 'iceroot', network: 'devnet'};
+
+async function request(url, init) {
+  const response = await fetch(url, {...init, signal: AbortSignal.timeout(10000)});
+  const result = await response.json();
+  assert.ok(response.ok, JSON.stringify(result));
+  return result;
+}
+
+function query(path) {
+  return request(base + path);
+}
+
+function post(path, payload = {}) {
+  return request(relay + path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({network_identifier, ...payload}),
+  });
+}
+
+async function until(check, description, timeout = 90000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await sleep(1500);
+  }
+  throw new Error('Timed out waiting for ' + description);
+}
+
+const config = await query('/v1/config');
+assert.equal(config.network, 'devnet');
+const node = await post('/network/status');
+assert.equal(node.metadata.chain_id, 27668);
+assert.equal(node.genesis_block_identifier.hash, config.genesisHash);
+
+const browser = await chromium.launch({
+  executablePath: process.env.SWAP_CHROMIUM || undefined,
+  headless: true,
+});
+try {
+  const maker = await browser.newPage();
+  const taker = await browser.newPage();
+  for (const page of [maker, taker]) {
+    page.on('pageerror', (error) => console.error(error));
+    await page.goto(base);
+    await page.locator('#create-wallet').click();
+    await page.locator('#wallet-address').filter({hasText: 'tice1'}).waitFor();
+  }
+  const makerAddress = await maker.locator('#wallet-address').textContent();
+  const takerAddress = await taker.locator('#wallet-address').textContent();
+  assert.notEqual(makerAddress, takerAddress);
+  console.log('Two browser test wallets created');
+
+  const {accounts: [genesis]} = JSON.parse(await readFile(fixture, 'utf8'));
+  const [funding, {fees}] = await Promise.all([
+    post('/account/details', {account_identifier: {address: genesis.address}}), post('/network/fees'),
+  ]);
+  const fee = (operation) => ({
+    minFee: fees.min_fee, witnessAllowance: fees.witness_allowance['ml-dsa-65'],
+    addonBytes: fees.add_on_bytes[operation],
+  });
+  const signed = spawnSync('target/debug/examples/devnet_fund', [], {
+    encoding: 'utf8',
+    input: JSON.stringify({
+      network: config, seed: genesis.seed, maker: makerAddress, taker: takerAddress,
+      nonce: (BigInt(funding.mempool_nonce) + 1n).toString(),
+      transferFees: fee('TRANSFER'), createFees: fee('ASSET_CREATE'),
+    }),
+  });
+  assert.equal(signed.status, 0, signed.stderr);
+  const fundingResult = await post('/transaction/submit', {transactions: JSON.parse(signed.stdout)
+    .map(({transaction}) => ({signed_transaction: transaction}))});
+  assert.equal(fundingResult.accepted.length, 3);
+  const lookupAccount = (address) => query('/v1/account?' + new URLSearchParams({address}));
+  const amount = (account, symbol) => account.balances?.find((line) => line.currency.symbol === symbol);
+  const [makerStart, takerStart] = await until(async () => {
+    const accounts = await Promise.all([lookupAccount(makerAddress), lookupAccount(takerAddress)]);
+    return amount(accounts[0], 'SWCOPPER') && amount(accounts[1], 'SWNICKEL') && accounts;
+  }, 'fixture transfers and asset issuance');
+  const copper = amount(makerStart, 'SWCOPPER').currency.metadata.asset_id;
+  const nickel = amount(takerStart, 'SWNICKEL').currency.metadata.asset_id;
+  const root = '0'.repeat(64);
+  console.log('Devnet ROOT and two fixed-supply assets credited');
+
+  async function quote(send, receive, sendAmount, receiveAmount, expiry = '120') {
+    await maker.locator('[data-tab=make]').click();
+    await maker.locator('#give-asset').selectOption(send);
+    await maker.locator('#want-asset').selectOption(receive);
+    await maker.locator('#give-amount').fill(sendAmount);
+    await maker.locator('#want-amount').fill(receiveAmount);
+    await maker.locator('#expiry-blocks').fill(expiry);
+    await maker.locator('#terms-action').click();
+    await maker.locator('#share-link').waitFor();
+    return maker.locator('#share-link').inputValue();
+  }
+
+  async function take(link, sendLabel, receiveLabel) {
+    await taker.locator('[data-tab=take]').click();
+    await taker.locator('#quote-link').fill(link);
+    await taker.locator('#review').click();
+    await taker.locator('#review-panel').waitFor();
+    assert.equal(await taker.locator('#take-send').textContent(), sendLabel);
+    assert.equal(await taker.locator('#take-receive').textContent(), receiveLabel);
+    const body = await taker.evaluate(async (link) => {
+      const {readLink} = await import('/protocol.mjs');
+      const signer = await import('/signer/swap_signer.js');
+      await signer.default();
+      const config = await fetch('/v1/config').then((reply) => reply.json());
+      return JSON.parse(signer.inspect_quote(readLink(link, 'quote', config)));
+    }, link);
+    const submitted = taker.waitForResponse((reply) => reply.url() === base + '/v1/submit');
+    await taker.locator('#submit').click();
+    const response = await submitted;
+    const answer = await response.json();
+    assert.ok(response.ok(), JSON.stringify(answer));
+    const hash = answer.accepted[0].hash;
+    const path = '/v1/activity?' + new URLSearchParams({offer_id: body.offerId, tx: hash});
+    const row = await until(async () => {
+      const result = await query(path);
+      return ['included', 'finalized'].includes(result.state) && result;
+    }, 'on-chain inclusion');
+    const feed = await query('/v1/swaps?' + new URLSearchParams({offer_id: body.offerId}));
+    if (feed.finalized_height < row.swap.block_identifier.index) assert.deepEqual(feed.swaps, []);
+    console.log('Swap included at block ' + row.swap.block_identifier.index + ' (' + hash + ')');
+    return {path, hash, body};
+  }
+
+  for (const page of [maker, taker]) {
+    await page.locator('#wallet-refresh').click();
+    await page.locator('#wallet-balances li').first().waitFor();
+    // Refreshing wallet balances discovers held assets. Explicitly load the maker's counterasset.
+  }
+  await taker.locator('#give-asset').selectOption(root);
+  await taker.locator('#want-asset').selectOption(nickel);
+  // Request the maker's asset by ID via the chain-scoped RFQ link.
+  const rfq = await taker.evaluate(async ({root, copper}) => {
+    const {makeRequestLink} = await import('/protocol.mjs');
+    const chain = await fetch('/v1/config').then((response) => response.json());
+    return makeRequestLink(location.origin + '/', chain, {
+      giveAsset: root, giveAmount: '2000000000000000000', wantAsset: copper, wantAmount: '500',
+    });
+  }, {root, copper});
+  await maker.locator('[data-tab=make]').click();
+  await maker.locator('#request-link').fill(rfq);
+  await maker.locator('#load-request').click();
+  await maker.locator('#trade-message').filter({hasText: 'Request loaded'}).waitFor();
+  assert.equal(await maker.locator('#give-amount').inputValue(), '5');
+  assert.equal(await maker.locator('#want-amount').inputValue(), '2');
+
+  const first = await take(await quote(copper, root, '5', '2'), '2 ROOT', '5 SWCOPPER');
+  const [afterMaker, afterTaker] = await Promise.all([lookupAccount(makerAddress), lookupAccount(takerAddress)]);
+  assert.equal(afterMaker.nonce, '1');
+  assert.equal(afterTaker.nonce, '1');
+  assert.equal(amount(afterTaker, 'SWCOPPER').value, '500');
+  assert.equal(amount(afterMaker, 'SWCOPPER').value, '29500');
+
+  const alternateRequest = await taker.evaluate(async ({nickel, copper}) => {
+    const {makeRequestLink} = await import('/protocol.mjs');
+    const chain = await fetch('/v1/config').then((response) => response.json());
+    return makeRequestLink(location.origin + '/', chain, {
+      giveAsset: nickel, giveAmount: '400', wantAsset: copper, wantAmount: '300',
+    });
+  }, {nickel, copper});
+  await maker.locator('#request-link').fill(alternateRequest);
+  await maker.locator('#load-request').click();
+  await maker.locator('#trade-message').filter({hasText: 'Request loaded'}).waitFor();
+  const secondLink = await quote(copper, nickel, '3', '4');
+  const alternativeLink = await quote(copper, nickel, '2', '4');
+  const second = await take(secondLink, '4 SWNICKEL', '3 SWCOPPER');
+  await taker.locator('#quote-link').fill(alternativeLink);
+  await taker.locator('#review').click();
+  await taker.locator('#trade-message').filter({hasText: 'maker nonce changed'}).waitFor();
+  const [finalMaker, finalTaker] = await Promise.all([lookupAccount(makerAddress), lookupAccount(takerAddress)]);
+  assert.equal(finalMaker.nonce, '2');
+  assert.equal(finalTaker.nonce, '2');
+  assert.equal(amount(finalTaker, 'SWCOPPER').value, '800');
+  assert.equal(amount(finalTaker, 'SWNICKEL').value, '29600');
+  assert.equal(amount(finalMaker, 'SWCOPPER').value, '29200');
+  assert.equal(amount(finalMaker, 'SWNICKEL').value, '400');
+  console.log('Exact asset balances and stale alternate quote verified');
+
+  await Promise.all([first, second].map(async ({path, hash, body}) => {
+    await until(async () => (await query(path)).state === 'finalized', 'swap finality', 20 * 60 * 1000);
+    const feed = await query('/v1/swaps?' + new URLSearchParams({offer_id: body.offerId}));
+    assert.equal(feed.swaps[0].transaction_identifier.hash, hash);
+    console.log('Finalized trade present in the JSON feed (' + hash + ')');
+  }));
+} finally {
+  await browser.close();
+}

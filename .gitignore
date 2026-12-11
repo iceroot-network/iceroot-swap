@@ -1,0 +1,6 @@
+/target/
+/web/signer/
+/node_modules/
+/.env*
+/.local/
+/test-results/

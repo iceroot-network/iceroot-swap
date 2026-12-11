@@ -1,0 +1,19 @@
+[package]
+name = "iceroot-swap-signer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+heartwood-crypto = { git = "https://github.com/iceroot-network/heartwood-core.git", rev = "e16aafed1aef360fe79fea8637236aa352b4db48" }
+heartwood-primitives = { git = "https://github.com/iceroot-network/heartwood-core.git", rev = "e16aafed1aef360fe79fea8637236aa352b4db48" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IceRoot Swap</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✳</span> IceRoot <span>Swap</span></a>
+    <div class="network"><span class="dot"></span><span id="network">Connecting</span></div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>Trade native assets</h1>
+      <p>Request a quote, share it directly, and settle both sides in one IceRoot transaction.</p>
+    </div>
+    <p id="chain-note" class="chain-note" role="status">Connecting to IceRoot…</p>
+    <div class="layout">
+      <section class="card trade-card" aria-label="Swap workspace">
+        <nav aria-label="Swap steps" class="steps">
+          <button data-tab="request" aria-pressed="true">Request quote</button>
+          <button data-tab="make" aria-pressed="false">Make quote</button>
+          <button data-tab="take" aria-pressed="false">Take quote</button>
+        </nav>
+        <div id="request" class="panel">
+          <h2>Request a quote</h2>
+          <p>Share the amounts you want to trade with a counterparty.</p>
+        </div>
+        <div id="make" class="panel" hidden>
+          <h2>Make a signed quote</h2>
+          <p>Set your terms or open a request. Anyone with the signed quote can accept before expiry.</p>
+          <label for="request-link">Request link <span class="muted">(optional)</span></label>
+          <div class="inline"><input id="request-link" type="text" spellcheck="false" autocomplete="off"><button id="load-request" class="secondary">Open</button></div>
+        </div>
+        <form id="terms" class="terms">
+          <div class="asset-field">
+            <label for="give-amount">You send</label>
+            <div class="asset-controls">
+              <input id="give-amount" inputmode="decimal" placeholder="0.00" required>
+              <select id="give-asset" aria-label="Asset you send"></select>
+            </div>
+          </div>
+          <div class="asset-field">
+            <label for="want-amount">You receive</label>
+            <div class="asset-controls">
+              <input id="want-amount" inputmode="decimal" placeholder="0.00" required>
+              <select id="want-asset" aria-label="Asset you receive"></select>
+            </div>
+          </div>
+          <div id="expiry" hidden>
+            <label for="expiry-blocks">Quote expires after this many blocks</label>
+            <input id="expiry-blocks" type="number" min="2" max="720" value="120" required>
+          </div>
+          <button id="terms-action" class="primary" disabled>Create request link</button>
+        </form>
+        <div id="share" class="panel share" hidden>
+          <label id="share-label" for="share-link">Share link</label>
+          <div class="inline"><input id="share-link" type="text" readonly><button id="copy-link" class="secondary">Copy</button></div>
+          <p id="share-note"></p>
+        </div>
+        <div id="take" class="panel" hidden>
+          <h2>Take a signed quote</h2>
+          <p>Review what you send, what you receive, and the ROOT network fee.</p>
+          <form id="take-form">
+            <label for="quote-link">Signed quote link</label>
+            <div class="inline"><input id="quote-link" type="text" spellcheck="false" autocomplete="off" required><button id="review" class="secondary">Review</button></div>
+          </form>
+          <div id="review-panel" class="review" hidden>
+            <dl>
+              <div><dt>You send</dt><dd id="take-send"></dd></div>
+              <div><dt>You receive</dt><dd id="take-receive"></dd></div>
+              <div><dt>Network fee</dt><dd id="take-fee"></dd></div>
+              <div><dt>Expires at block</dt><dd id="take-expiry"></dd></div>
+              <div><dt>Maker</dt><dd id="take-maker" class="identifier"></dd></div>
+            </dl>
+            <details><summary>Asset IDs</summary><dl>
+              <div><dt>Send</dt><dd id="take-send-id" class="identifier"></dd></div>
+              <div><dt>Receive</dt><dd id="take-receive-id" class="identifier"></dd></div>
+            </dl></details>
+            <button id="submit" class="primary">Sign and send swap</button>
+          </div>
+        </div>
+        <p id="trade-message" class="message" role="status"></p>
+        <div id="activity" class="panel activity" hidden>
+          <h2 id="activity-state"></h2>
+          <p id="activity-note"></p>
+          <p class="identifier" id="activity-hash"></p>
+        </div>
+      </section>
+      <aside>
+        <section class="card panel wallet" aria-labelledby="wallet-title">
+          <h2 id="wallet-title">Test wallet</h2>
+          <p>Create a disposable wallet in this tab. Closing or reloading it discards the key.</p>
+          <button id="create-wallet" class="secondary" disabled>Create test wallet</button>
+          <div id="wallet-open" hidden>
+            <strong>Wallet address</strong>
+            <p class="identifier" id="wallet-address"></p>
+            <div class="wallet-actions">
+              <button id="copy-address" class="secondary">Copy address</button>
+              <button id="wallet-refresh" class="secondary">Refresh</button>
+            </div>
+            <ul id="wallet-balances" class="balances"></ul>
+          </div>
+          <p id="wallet-message" class="message" role="status"></p>
+        </section>
+        <section class="card panel recent" aria-labelledby="history-title">
+          <div class="section-head">
+            <h2 id="history-title">Finalized trades</h2>
+            <a id="feed-link" href="/v1/swaps" target="_blank" rel="noopener">JSON feed ↗</a>
+          </div>
+          <p id="history-note" role="status">Loading history…</p>
+          <ul id="history" class="history"></ul>
+          <button id="more-history" class="secondary" hidden>Load more</button>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
