@@ -255,13 +255,6 @@ summary { cursor: pointer; }
   .intro::after { right: -16px; width: 170px; background-size: 340px auto; background-position: right 5px top -19px; }
   .chain-note { max-width: calc(100% - 110px); font-size: 11px; }
   .dashboard { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .market-column, .trade-column { display: contents; }
-  .market-card { order: 1; }
-  .trade-card { order: 2; }
-  .assets-card { order: 3; }
-  .demand-card { order: 4; }
-  .wallet { order: 5; }
-  .recent { order: 6; }
 }
 @media (max-width: 430px) {
   .network { font-size: 10px; gap: 5px; }

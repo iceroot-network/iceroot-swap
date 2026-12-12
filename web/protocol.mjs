@@ -5,7 +5,7 @@ const MAX_AMOUNT = 2n ** 128n - 1n;
 export function toUnits(text, decimals) {
   const value = text.trim();
   if (value.length > 80 || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(value)) {
-    throw new Error('Enter a positive amount in decimal notation');
+    throw new Error('Enter a positive amount using a decimal point, for example 1.25');
   }
   const [whole, fraction = ''] = value.split('.');
   if (fraction.length > decimals) throw new Error('This asset allows ' + decimals + ' decimal places');

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { makeServer, readConfig } from '../server.mjs';
 
@@ -17,7 +20,7 @@ async function setup(t, changes = {}) {
   const calls = [];
   const model = {relayFinal: 8, indexerFinal: 5, relayTip: 10, indexerTip: 9, rows: [row], ...changes};
   const reply = (data, status = 200) => Response.json(data, {status});
-  const server = makeServer(config, async (url, request) => {
+  const server = makeServer({...config, demandDb: model.demandDb}, async (url, request) => {
     const input = JSON.parse(request.body);
     const indexed = url.startsWith(config.indexer);
     calls.push({url, input});
@@ -32,6 +35,9 @@ async function setup(t, changes = {}) {
       });
     }
     if (url.endsWith('/swap/list')) {
+      if (model.catchingUp) return Response.json({message: 'indexer_behind', retriable: true}, {
+        status: 503, headers: {'Retry-After': '3'},
+      });
       const rows = model.badIndex ? model.rows :
         model.rows.filter((swap) => swap.block_identifier.index <= input.max_block &&
           swap.block_identifier.index >= input.min_block && (!input.offer_id || input.offer_id === swap.offer_id));
@@ -64,6 +70,32 @@ test('finalized history uses the lower finality height, with CORS and a fixed bl
   const after = await get('/v1/swaps?offer_id=' + offerId);
   assert.deepEqual((await after.json()).swaps, [row]);
   assert.equal(calls.at(-1).input.max_block, 7);
+});
+
+test('an indexer catch-up response keeps its retry status and guidance', async (t) => {
+  const {get, model} = await setup(t, {catchingUp: true});
+  const path = '/v1/swaps?max_block=10';
+  const busy = await get(path);
+  assert.equal(busy.status, 503);
+  assert.equal(busy.headers.get('retry-after'), '3');
+  assert.match((await busy.json()).error, /catching up.*try again/i);
+  model.catchingUp = false;
+  assert.equal((await get(path)).status, 200);
+});
+
+test('an unavailable interest database leaves the app and history available and can recover in place', async (t) => {
+  const path = join(await mkdtemp(join(tmpdir(), 'swap-demand-')), 'demand.sqlite');
+  t.after(() => rm(join(path, '..'), {recursive: true, force: true}));
+  await writeFile(path, 'invalid database');
+  const {get} = await setup(t, {demandDb: path});
+  assert.equal((await get('/')).status, 200);
+  assert.equal((await get('/v1/config')).status, 200);
+  assert.equal((await get('/v1/swaps')).status, 200);
+  const unavailable = await get('/v1/demand');
+  assert.equal(unavailable.status, 503);
+  assert.match((await unavailable.json()).error, /temporarily unavailable/);
+  await rm(path);
+  assert.deepEqual((await (await get('/v1/demand')).json()).signals, []);
 });
 
 test('feed rejects missing finality, a mismatched chain and out-of-range records', async (t) => {

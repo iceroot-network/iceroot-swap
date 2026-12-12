@@ -21,10 +21,14 @@ let historyHeight;
 let historyRows = [];
 let historyLoad;
 let busy = false;
+let termsRevision = 0;
+let linkRevision = 0;
+let pendingRequest;
 
 const markets = createMarkets({
   onUsePair(base, quote) {
     if (busy || !currencies.has(base) || !currencies.has(quote)) return;
+    pendingRequest = undefined;
     selectTab('request');
     if (give.value !== quote || want.value !== base) {
       el('give-amount').value = '';
@@ -40,7 +44,7 @@ const markets = createMarkets({
 const demand = createDemand({
   scope: () => chain?.genesisHash,
   async read() {
-    const result = await api('/v1/demand');
+    const result = await api('/v1/demand', {signal: AbortSignal.timeout(7500)});
     if (result.genesis_hash !== chain.genesisHash || result.chain_id !== chain.chainId) {
       throw new Error('The interest board belongs to a different chain');
     }
@@ -56,11 +60,22 @@ const demand = createDemand({
 });
 
 async function api(path, options) {
-  const response = await fetch(path, options);
-  const data = await response.json();
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch (cause) {
+    throw Object.assign(new Error('IceRoot endpoint unavailable', {cause}), {retryable: true});
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch (cause) {
+    throw Object.assign(new Error('IceRoot returned an unreadable response', {cause}),
+      {retryable: response.status >= 500});
+  }
   if (!response.ok) {
-    throw new Error(data.error ?? data.invalid?.[0]?.error?.details?.refusal ??
-      data.excess?.[0]?.reason ?? 'IceRoot request failed');
+    throw Object.assign(new Error(data.error ?? data.invalid?.[0]?.error?.details?.refusal ??
+      data.excess?.[0]?.reason ?? 'IceRoot request failed'), {retryable: response.status >= 500});
   }
   return data;
 }
@@ -104,8 +119,9 @@ function selectTab(next) {
   }
   el('terms').hidden = tab === 'take';
   el('expiry').hidden = tab !== 'make';
+  el('expiry-blocks').disabled = tab !== 'make';
   el('terms-action').textContent = tab === 'make' ? 'Sign quote' : 'Create request link';
-  el('share').hidden = true;
+  clearShare();
   clearReview();
   notify(tradeMessage, tab === 'make' && !wallet ? 'Create a test wallet to sign a quote.' :
     tab === 'take' && !wallet ? 'Create a test wallet to review and accept this quote.' : '');
@@ -121,12 +137,13 @@ function clearReview() {
 function addCurrency(currency) {
   const id = assetId(currency);
   if (!id || currencies.has(id)) return;
+  if (id === ROOT) currency = {...currency, symbol: nativeSymbol()};
   currencies.set(id, currency);
   if (!assets.has(id)) assets.set(id, {currency});
   for (const select of [give, want]) {
     const option = document.createElement('option');
     option.value = id;
-    option.textContent = id === ROOT ? 'ROOT' : currency.symbol + ' · ' + id.slice(0, 8);
+    option.textContent = id === ROOT ? currency.symbol : currency.symbol + ' · ' + id.slice(0, 8);
     option.title = id;
     select.append(option);
   }
@@ -137,6 +154,7 @@ function addCurrency(currency) {
 function addAsset(asset) {
   const id = assetId(asset?.currency);
   if (!id) return;
+  if (id === ROOT) asset = {...asset, currency: {...asset.currency, symbol: nativeSymbol()}};
   assets.set(id, asset);
   addCurrency(asset.currency);
 }
@@ -158,7 +176,11 @@ async function lookupCurrency(id) {
 }
 
 function amountText(value, currency) {
-  return fromUnits(value, currency.decimals) + ' ' + currency.symbol;
+  return fromUnits(value, currency.decimals) + ' ' + (assetId(currency) === ROOT ? nativeSymbol() : currency.symbol);
+}
+
+function nativeSymbol() {
+  return chain.network === 'testnet' ? 'tROOT' : 'ROOT';
 }
 
 function currentTerms() {
@@ -184,8 +206,21 @@ async function getSigner() {
   return signer;
 }
 
+let statusSequence = 0;
+let displayedStatusSequence = 0;
+
 async function refreshChain() {
-  chainStatus = await api('/v1/status');
+  const sequence = ++statusSequence;
+  let status;
+  try {
+    status = await api('/v1/status', {signal: AbortSignal.timeout(10000)});
+  } catch (error) {
+    if (sequence >= displayedStatusSequence) notify(el('chain-note'), error.message, true);
+    throw error;
+  }
+  if (sequence < displayedStatusSequence) return chainStatus;
+  displayedStatusSequence = sequence;
+  chainStatus = status;
   const start = chainStatus.height === 1 ? ' · Waiting for block production' : '';
   const features = chainStatus.swapsEnabled ? '' : ' · Native swaps unavailable';
   el('chain-note').textContent = 'Block ' + chainStatus.height + ' · Finalized through ' +
@@ -225,11 +260,19 @@ function showShare(link, kind, note) {
   el('share').hidden = false;
 }
 
-async function openRequest() {
-  const terms = readLink(el('request-link').value, 'request', chain);
+function clearShare() {
+  termsRevision++;
+  el('share').hidden = true;
+  el('share-link').value = '';
+}
+
+async function openRequest(raw, isCurrent) {
+  const terms = readLink(raw, 'request', chain);
   const [send, receive] = await Promise.all([
     lookupCurrency(terms.wantAsset), lookupCurrency(terms.giveAsset),
   ]);
+  if (!isCurrent()) return;
+  clearShare();
   give.value = terms.wantAsset;
   want.value = terms.giveAsset;
   el('give-amount').value = fromUnits(terms.wantAmount, send.decimals);
@@ -238,15 +281,19 @@ async function openRequest() {
 }
 
 async function signTerms() {
+  clearShare();
   const terms = currentTerms();
   if (tab === 'request') {
     return showShare(makeRequestLink(location.origin + '/', chain, terms), 'Request link',
       'Send this to your counterparty and ask them to return a signed quote.');
   }
+  const revision = termsRevision;
+  const expiryBlocks = Number(el('expiry-blocks').value);
   const [status, info] = await Promise.all([requireActiveChain(), account(wallet.address())]);
+  if (revision !== termsRevision) return;
   const record = auth(info);
   checkFunds(info, terms.giveAsset, terms.giveAmount);
-  const expiryHeight = status.height + Number(el('expiry-blocks').value);
+  const expiryHeight = status.height + expiryBlocks;
   const body = wallet.sign_quote(JSON.stringify(chain), JSON.stringify({
     ...terms, expiryHeight, makerNonce: info.nonce, carryKey: record.state === 'none',
   }));
@@ -356,12 +403,12 @@ async function refreshWallet() {
   }
 }
 
-async function readHistory(offset) {
+async function historyPage(offset, height) {
   const url = new URL(chain.feed, location.origin);
   url.searchParams.set('limit', '100');
   url.searchParams.set('offset', String(offset));
-  if (offset > 0 && Number.isSafeInteger(historyHeight)) {
-    url.searchParams.set('max_block', String(historyHeight));
+  if (height !== undefined) {
+    url.searchParams.set('max_block', String(height));
   }
   const history = await api(url);
   if (history.genesis_hash !== chain.genesisHash || history.chain_id !== chain.chainId) {
@@ -371,19 +418,41 @@ async function readHistory(offset) {
       history.finalized_height < 1) {
     throw new Error('The trade feed did not report finalized swaps');
   }
-  const boundary = offset > 0 ? Math.min(historyHeight, history.finalized_height) : history.finalized_height;
-  const rows = history.swaps.filter((swap) => Number.isSafeInteger(swap.block_identifier?.index) &&
-    swap.block_identifier.index > 0 && swap.block_identifier.index <= boundary);
-  if (offset === 0) historyHeight = boundary;
-  historyOffset = Number.isSafeInteger(history.next_offset) && history.next_offset > offset
-    ? history.next_offset : null;
-  historyRows = offset === 0 ? rows : [...historyRows, ...rows];
-  for (const swap of rows) {
+  const boundary = Math.min(height ?? history.finalized_height, history.finalized_height);
+  return {
+    boundary,
+    rows: history.swaps.filter((swap) => Number.isSafeInteger(swap.block_identifier?.index) &&
+      swap.block_identifier.index > 0 && swap.block_identifier.index <= boundary),
+    next: Number.isSafeInteger(history.next_offset) && history.next_offset > offset ? history.next_offset : null,
+    total: history.total_count,
+  };
+}
+
+async function readHistory(offset) {
+  let page = await historyPage(offset, offset > 0 ? historyHeight : undefined);
+  let rows = offset > 0 ? [...historyRows, ...page.rows] : page.rows;
+  if (offset > 0 && page.boundary < historyHeight) {
+    // Offsets belong to a particular finalized block range.
+    const boundary = page.boundary;
+    const target = historyRows.length + 100;
+    rows = [];
+    let next = 0;
+    do {
+      page = await historyPage(next, boundary);
+      if (page.boundary !== boundary) throw new Error('Trade history is changing. Refresh and try again.');
+      rows.push(...page.rows);
+      next = page.next;
+    } while (next !== null && next < target);
+  }
+  historyHeight = page.boundary;
+  historyOffset = page.next;
+  historyRows = rows;
+  for (const swap of historyRows) {
     addCurrency(swap.gave?.currency);
     addCurrency(swap.wanted?.currency);
   }
   showAssets();
-  markets.setTrades(historyRows, {totalCount: history.total_count, nextOffset: historyOffset});
+  markets.setTrades(historyRows, {totalCount: page.total, nextOffset: historyOffset});
   el('more-history').hidden = historyOffset === null;
   notify(el('history-note'), '');
 }
@@ -411,14 +480,51 @@ async function refreshHistory() {
   }
 }
 
-async function loadAssets() {
+async function readCatalogue() {
+  const ids = new Set();
+  let multiplePages = false;
+  let duplicate = false;
   let offset = 0;
   do {
-    const page = await api('/v1/assets?offset=' + offset);
-    for (const asset of page.assets) addAsset(asset);
+    const page = await api('/v1/assets?offset=' + offset, {signal: AbortSignal.timeout(10000)});
+    for (const asset of page.assets) {
+      const id = assetId(asset?.currency);
+      if (!id) continue;
+      if (ids.has(id)) duplicate = true;
+      ids.add(id);
+      addAsset(asset);
+    }
     showAssets();
     offset = Number.isSafeInteger(page.next_offset) && page.next_offset > offset ? page.next_offset : null;
+    multiplePages ||= offset !== null;
   } while (offset !== null);
+  return {ids, multiplePages, duplicate};
+}
+
+async function loadAssets() {
+  const retry = el('retry-assets');
+  const note = el('assets-note');
+  if (retry.disabled || !chain) return;
+  retry.disabled = true;
+  retry.hidden = true;
+  notify(note, 'Loading assets…');
+  try {
+    let previous;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const {ids, multiplePages, duplicate} = await readCatalogue();
+      if (!duplicate && (!multiplePages || (previous?.size === ids.size && [...ids].every((id) => previous.has(id))))) {
+        notify(note, '');
+        return;
+      }
+      previous = duplicate ? undefined : ids;
+    }
+    throw new Error('Asset list changed while loading');
+  } catch {
+    notify(note, 'Asset search results may be incomplete. Retry loading assets.', true);
+    retry.hidden = false;
+  } finally {
+    retry.disabled = false;
+  }
 }
 
 async function copy(text, message) {
@@ -426,37 +532,96 @@ async function copy(text, message) {
   notify(message, 'Copied.');
 }
 
-async function boot() {
-  chain = await api('/v1/config');
-  el('network').textContent = chain.displayName;
-  el('feed-link').href = chain.feed;
-  updateButtons();
-  await Promise.all([
-    refreshChain(),
-    refreshHistory(),
-    demand.refresh(),
-    loadAssets().catch(() => {
-      if (!assets.size) el('token-list').firstElementChild.textContent = 'The asset list is temporarily unavailable.';
-    }),
-  ]);
+async function loadLinkedRequest() {
+  const request = pendingRequest;
+  if (!request || request.loading) return;
+  request.loading = true;
+  const isCurrent = () => pendingRequest === request && location.hash === request.hash;
+  try {
+    await openRequest(request.url, isCurrent);
+    if (isCurrent()) pendingRequest = undefined;
+  } catch (error) {
+    if (!isCurrent()) return;
+    if (!error.retryable) pendingRequest = undefined;
+    notify(tradeMessage, error.retryable ? 'Request assets are temporarily unavailable. Retrying…' : error.message, true);
+  } finally {
+    request.loading = false;
+  }
+}
+
+function syncLocation() {
+  if (!chain) return;
+  linkRevision++;
+  pendingRequest = undefined;
   if (location.hash.startsWith('#quote=')) {
     selectTab('take');
     el('quote-link').value = location.href;
   } else if (location.hash.startsWith('#request=')) {
     selectTab('make');
     el('request-link').value = location.href;
-    await openRequest();
+    give.value = ROOT;
+    want.value = '';
+    el('give-amount').value = '';
+    el('want-amount').value = '';
+    notify(tradeMessage, 'Loading request…');
+    pendingRequest = {url: location.href, hash: location.hash, loading: false};
+    void loadLinkedRequest();
   }
 }
 
-for (const button of document.querySelectorAll('[data-tab]')) {
-  button.addEventListener('click', () => { if (!busy) selectTab(button.dataset.tab); });
+async function boot() {
+  const retry = el('retry-config');
+  if (retry.disabled || chain) return;
+  retry.disabled = true;
+  retry.hidden = true;
+  notify(el('chain-note'), 'Connecting to IceRoot…');
+  markets.setLoadState('loading');
+  try {
+    chain = await api('/v1/config', {signal: AbortSignal.timeout(10000)});
+  } catch {
+    el('network').textContent = 'Unavailable';
+    notify(el('chain-note'), 'IceRoot configuration is temporarily unavailable.', true);
+    markets.setLoadState('error');
+    retry.hidden = false;
+    return;
+  } finally {
+    retry.disabled = false;
+  }
+  el('network').textContent = chain.displayName;
+  el('feed-link').href = chain.feed;
+  el('fee-unit').textContent = nativeSymbol();
+  updateButtons();
+  syncLocation();
+  void Promise.allSettled([refreshChain(), refreshHistory(), demand.refresh(), loadAssets()]);
 }
+
+for (const button of document.querySelectorAll('[data-tab]')) {
+  button.addEventListener('click', () => {
+    if (busy) return;
+    pendingRequest = undefined;
+    selectTab(button.dataset.tab);
+  });
+}
+el('terms').addEventListener('input', () => {
+  pendingRequest = undefined;
+  linkRevision++;
+  clearShare();
+  notify(tradeMessage, '');
+});
+el('terms').addEventListener('invalid', clearShare, true);
 el('terms').addEventListener('submit', (event) => {
   event.preventDefault();
   run(signTerms);
 });
-el('load-request').addEventListener('click', () => run(openRequest));
+el('load-request').addEventListener('click', () => run(() => {
+  pendingRequest = undefined;
+  const revision = ++linkRevision;
+  return openRequest(el('request-link').value, () => revision === linkRevision);
+}));
+el('request-link').addEventListener('input', () => {
+  pendingRequest = undefined;
+  linkRevision++;
+});
 el('take-form').addEventListener('submit', (event) => {
   event.preventDefault();
   run(async () => {
@@ -467,7 +632,11 @@ el('take-form').addEventListener('submit', (event) => {
 });
 el('quote-link').addEventListener('input', clearReview);
 el('submit').addEventListener('click', () => run(sendSwap));
-el('copy-link').addEventListener('click', () => run(() => copy(el('share-link').value, tradeMessage)));
+el('copy-link').addEventListener('click', () => run(async () => {
+  const revision = termsRevision;
+  await navigator.clipboard.writeText(el('share-link').value);
+  if (revision === termsRevision) notify(tradeMessage, 'Copied.');
+}));
 el('copy-address').addEventListener('click', () => run(() => copy(wallet.address(), walletMessage), walletMessage));
 el('wallet-refresh').addEventListener('click', () => run(refreshWallet, walletMessage));
 el('create-wallet').addEventListener('click', () => run(async () => {
@@ -481,13 +650,12 @@ el('create-wallet').addEventListener('click', () => run(async () => {
 }, walletMessage));
 el('more-history').addEventListener('click', () => run(() => loadHistory(historyOffset), el('history-note')));
 el('refresh-history').addEventListener('click', () => run(refreshHistory, el('history-note')));
+el('retry-assets').addEventListener('click', loadAssets);
+el('retry-config').addEventListener('click', boot);
 
-boot().catch((error) => notify(el('chain-note'), error.message, true));
-setInterval(async () => {
+window.addEventListener('hashchange', syncLocation);
+void boot();
+setInterval(() => {
   if (!chain) return;
-  try {
-    await Promise.all([refreshChain(), refreshActivity()]);
-  } catch (error) {
-    notify(el('chain-note'), error.message, true);
-  }
+  void Promise.allSettled([refreshChain(), refreshActivity(), loadLinkedRequest()]);
 }, 5000);

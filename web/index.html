@@ -32,9 +32,9 @@
     <div class="intro" id="markets">
       <h1>Native markets</h1>
       <p id="chain-note" class="chain-note" role="status">Connecting to IceRoot…</p>
+      <button id="retry-config" class="secondary" type="button" hidden>Retry connection</button>
     </div>
     <div class="dashboard">
-      <div class="market-column">
         <section class="card market-card" aria-labelledby="market-title">
           <div class="market-head">
             <h2 id="market-title">Price history</h2>
@@ -65,40 +65,6 @@
             <button id="market-use-pair" class="market-action" type="button" disabled>Trade this pair <span aria-hidden="true">↗</span></button>
           </div>
         </section>
-        <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
-          <div class="section-head assets-heading">
-            <h2 id="assets-title">Native assets</h2>
-            <label class="token-search">
-              <span aria-hidden="true" class="search-mark"></span>
-              <span class="sr-only">Search assets</span>
-              <input id="token-search" type="search" placeholder="Search assets" autocomplete="off">
-            </label>
-          </div>
-          <ul id="token-list" class="token-list" aria-label="Native assets" aria-live="polite">
-            <li class="list-note">Loading assets…</li>
-          </ul>
-        </section>
-        <section id="demand" class="card panel demand-card" aria-labelledby="demand-title">
-          <div class="demand-head">
-            <h2 id="demand-title">Buy interest</h2>
-            <button id="demand-refresh" class="secondary" type="button" disabled>Refresh</button>
-          </div>
-          <p id="demand-state" role="status">Loading interest…</p>
-          <ul id="demand-chart" aria-label="Buy interest by asset"></ul>
-          <form id="demand-form" aria-describedby="demand-privacy">
-            <label for="demand-asset">Asset you want to buy</label>
-            <div class="demand-controls">
-              <select id="demand-asset" required disabled>
-                <option value="">Choose an asset</option>
-              </select>
-              <button id="demand-submit" class="primary" type="submit" disabled>Publish interest</button>
-            </div>
-            <p id="demand-privacy">The public feed shows a count per asset. Your wallet address, amount, and quote stay private.</p>
-            <p id="demand-feedback" class="message" role="status"></p>
-          </form>
-        </section>
-      </div>
-      <div class="trade-column">
         <section id="trade" class="card trade-card" aria-labelledby="trade-title">
           <div class="trade-heading"><h2 id="trade-title">Trade</h2></div>
           <nav aria-label="Swap steps" class="steps">
@@ -131,7 +97,7 @@
             </div>
             <div id="expiry" hidden>
               <label for="expiry-blocks">Quote expiry (blocks)</label>
-              <input id="expiry-blocks" type="number" min="2" max="720" value="120" required>
+              <input id="expiry-blocks" type="number" min="2" max="720" value="120" required disabled>
             </div>
             <button id="terms-action" class="primary" disabled>Create request link</button>
           </form>
@@ -141,7 +107,7 @@
             <p id="share-note"></p>
           </div>
           <div id="take" class="panel" hidden>
-            <p>Paste a signed quote to review both amounts and the network fee in ROOT.</p>
+            <p>Paste a signed quote to review both amounts and the network fee in <span id="fee-unit">ROOT</span>.</p>
             <form id="take-form">
               <label for="quote-link">Signed quote link</label>
               <div class="inline"><input id="quote-link" type="text" spellcheck="false" autocomplete="off" required><button id="review" class="secondary">Review</button></div>
@@ -168,6 +134,41 @@
             <p class="identifier" id="activity-hash"></p>
           </div>
         </section>
+      <div class="market-column">
+        <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
+          <div class="section-head assets-heading">
+            <h2 id="assets-title">Native assets</h2>
+            <label class="token-search">
+              <span aria-hidden="true" class="search-mark"></span>
+              <span class="sr-only">Search assets</span>
+              <input id="token-search" type="search" placeholder="Search assets" autocomplete="off">
+            </label>
+          </div>
+          <p id="assets-note" class="message" role="status"></p>
+          <button id="retry-assets" class="secondary" type="button" hidden>Retry assets</button>
+          <ul id="token-list" class="token-list" aria-label="Native assets" aria-live="polite"></ul>
+        </section>
+        <section id="demand" class="card panel demand-card" aria-labelledby="demand-title">
+          <div class="demand-head">
+            <h2 id="demand-title">Buy interest</h2>
+            <button id="demand-refresh" class="secondary" type="button" disabled>Refresh</button>
+          </div>
+          <p id="demand-state" role="status">Waiting for an IceRoot connection.</p>
+          <ul id="demand-chart" aria-label="Buy interest by asset"></ul>
+          <form id="demand-form" aria-describedby="demand-privacy">
+            <label for="demand-asset">Asset you want to buy</label>
+            <div class="demand-controls">
+              <select id="demand-asset" required disabled>
+                <option value="">Choose an asset</option>
+              </select>
+              <button id="demand-submit" class="primary" type="submit" disabled>Publish interest</button>
+            </div>
+            <p id="demand-privacy">The public feed shows a count per asset. Your wallet address, amount, and quote stay private.</p>
+            <p id="demand-feedback" class="message" role="status"></p>
+          </form>
+        </section>
+      </div>
+      <div class="trade-column">
         <section id="wallet" class="card panel wallet" aria-labelledby="wallet-title">
           <h2 id="wallet-title">Test wallet</h2>
           <p>This wallet lives in this tab. Reloading or closing it discards the key.</p>

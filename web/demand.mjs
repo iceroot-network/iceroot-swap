@@ -138,7 +138,8 @@ export function createDemand({read, publish, scope}) {
     if (!chainScope()) return;
     const sequence = ++readSequence;
     refreshButton.disabled = true;
-    if (!signals.length) setState('Loading buy interest…', 'loading');
+    setState(signals.length ? 'Refreshing buy interest. Showing the previous totals.' :
+      'Loading buy interest…', 'loading');
     try {
       const snapshot = await read();
       if (sequence !== readSequence) return;
