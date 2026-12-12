@@ -43,9 +43,10 @@ for (const filename of [
 }
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, retryAfter) {
     super(message);
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -147,10 +148,20 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
   };
   const network_identifier = {blockchain: 'iceroot', network: config.network};
   const demandDb = config.demandDb ?? ':memory:';
-  if (demandDb !== ':memory:') mkdirSync(dirname(demandDb), {recursive: true, mode: 0o700});
-  const demand = createDemandStore(demandDb);
+  let demand;
   let demandWindowStart = Date.now();
   let demandWrites = 0;
+
+  function demandStore() {
+    if (demand) return demand;
+    try {
+      if (demandDb !== ':memory:') mkdirSync(dirname(demandDb), {recursive: true, mode: 0o700});
+      demand = createDemandStore(demandDb);
+      return demand;
+    } catch {
+      throw new HttpError(503, 'Interest board is temporarily unavailable. Try again shortly.');
+    }
+  }
 
   function limitDemandWrites(response) {
     const now = Date.now();
@@ -181,6 +192,10 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
       throw new HttpError(502, 'IceRoot endpoint unavailable');
     }
     if (!reply.ok && !(acceptRefusal && reply.status === 422 && Array.isArray(data.invalid))) {
+      if (path === '/swap/list' && reply.status === 503 && data.retriable === true) {
+        const retryAfter = reply.headers.get('retry-after');
+        throw new HttpError(503, 'Trade history is catching up. Try again shortly.', retryAfter);
+      }
       const status = reply.status === 404 ? 404 : 502;
       const reason = typeof data.message === 'string' ? data.message : 'IceRoot request failed';
       throw new HttpError(status, reason);
@@ -257,7 +272,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
         return writeJson(response, 200, {
           genesis_hash: network.genesisHash,
           chain_id: network.chainId,
-          ...demand.snapshot(network.genesisHash),
+          ...demandStore().snapshot(network.genesisHash),
         }, true);
       }
       if (method === 'POST' && pathname === '/v1/demand') {
@@ -277,7 +292,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
         if (asset?.currency?.metadata?.asset_id !== id) {
           throw new HttpError(502, 'IceRoot endpoint returned a different asset');
         }
-        const result = demand.record(network.genesisHash, id, token);
+        const result = demandStore().record(network.genesisHash, id, token);
         return writeJson(response, result.counted ? 201 : 200, result);
       }
       if (method === 'GET' && pathname === '/v1/config') {
@@ -350,12 +365,13 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
         return writeJson(response, 503, {error: 'Interest board is full. Try again after older signals expire.'});
       }
       if (error.code === 'ENOENT') return writeJson(response, 404, {error: 'Run npm run build to enable the test signer'});
+      if (error instanceof HttpError && error.retryAfter) response.setHeader('Retry-After', error.retryAfter);
       return writeJson(response, error.status ?? 500, {
         error: error instanceof HttpError ? error.message : 'Swap service unavailable',
       }, publicFeed);
     }
   });
-  server.once('close', () => demand.close());
+  server.once('close', () => demand?.close());
   return server;
 }
 
