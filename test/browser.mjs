@@ -58,6 +58,46 @@ async function valuesMatch(page, selectors, values) {
 const termsFields = ['#give-asset', '#give-amount', '#want-asset', '#want-amount'];
 const requestFields = ['#request-link', ...termsFields];
 
+test('reversing a pair moves both amounts and clears the previous request link', async (t) => {
+  const {page, origin} = await fixture(t);
+  await page.goto(origin);
+  await page.locator('#give-asset').selectOption(ROOT);
+  await page.locator('#want-asset').selectOption(alphaId);
+  await page.locator('#give-amount').fill('1.23456789');
+  await page.locator('#want-amount').fill('7.21');
+  await page.locator('#terms-action').click();
+  await page.locator('#copy-link').waitFor();
+  const reverse = page.getByRole('button', {name: 'Reverse assets and amounts'});
+  await reverse.click();
+  await valuesMatch(page, termsFields, [alphaId, '7.21', ROOT, '1.23456789']);
+  assert.equal(await page.locator('#share-link').inputValue(), '');
+  assert.equal(await page.locator('#copy-link').isVisible(), false);
+  await page.locator('#terms-action').click();
+  const terms = readLink(await page.locator('#share-link').inputValue(), 'request', config);
+  assert.deepEqual(terms, {giveAsset: alphaId, giveAmount: '721', wantAsset: ROOT, wantAmount: '123456789'});
+  await page.locator('#give-asset').selectOption(ROOT);
+  assert.equal(await reverse.isDisabled(), true);
+});
+
+test('mobile guide returns focus and shared requests open at the trade panel', async (t) => {
+  const {page, origin} = await fixture(t, {}, {viewport: {width: 360, height: 640}});
+  await page.goto(origin);
+  const help = page.getByRole('button', {name: 'How swaps work'});
+  await help.click();
+  const guide = page.getByRole('dialog', {name: 'How swaps work'});
+  assert.equal(await guide.isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await guide.isVisible(), false);
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'how');
+  const link = makeRequestLink(origin + '/', config,
+    {giveAsset: ROOT, giveAmount: '100000000', wantAsset: alphaId, wantAmount: '721'});
+  await page.goto(link);
+  await valuesMatch(page, requestFields, [link, alphaId, '7.21', ROOT, '1']);
+  assert.equal(await page.locator('.site-nav [aria-current]').getAttribute('href'), '#trade');
+  const box = await page.locator('#request-link').boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height);
+});
+
 test('editing or failing to regenerate clears a share link, and a copied request opens with the new terms', async (t) => {
   const {page, newTab, origin} = await fixture(t);
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {

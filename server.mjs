@@ -12,7 +12,11 @@ const ADDRESS = /^tice1[0-9a-z]{58}$/;
 const DEMAND_WINDOW_MS = 60_000;
 const DEMAND_WRITES_PER_MINUTE = 120;
 const WEB = {
+  '/brand/swap-v2.png': ['brand/swap-v2.png', 'image/png'],
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/brand/borealis.webp': ['brand/borealis.webp', 'image/webp'],
+  '/brand/alpine.webp': ['brand/alpine.webp', 'image/webp'],
+  '/market.css': ['market.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/brand-fonts.css': ['brand-fonts.css', 'text/css; charset=utf-8'],
   '/brand/iceroot-symbol.png': ['brand/iceroot-symbol.png', 'image/png'],
@@ -353,7 +357,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
         }, true);
         return writeJson(response, code, data);
       }
-      if (method === 'GET' && Object.hasOwn(WEB, pathname)) {
+      if ((method === 'GET' || method === 'HEAD') && Object.hasOwn(WEB, pathname)) {
         const [filename, contentType] = WEB[pathname];
         const bytes = await readFile(new URL('web/' + filename, import.meta.url));
         response.writeHead(200, {'Content-Type': contentType});

@@ -3,12 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IceRoot Swap</title>
-  <meta name="theme-color" content="#07121b">
+  <title>IceRoot Swap — Native markets on testnet</title>
+  <meta name="description" content="Explore native asset pairs on IceRoot testnet. Request a quote, review the terms and track finalized swaps with test tokens.">
+  <link rel="canonical" href="https://swap.iceroot.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="IceRoot Swap">
+  <meta property="og:url" content="https://swap.iceroot.com/">
+  <meta property="og:title" content="IceRoot Swap — Native markets on testnet">
+  <meta property="og:description" content="Explore native asset pairs on IceRoot testnet. Request a quote, review the terms and track finalized swaps with test tokens.">
+  <meta property="og:image" content="https://swap.iceroot.com/brand/swap-v2.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="IceRoot Swap — two exchange arrows under the northern lights.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="IceRoot Swap — Native markets on testnet">
+  <meta name="twitter:description" content="Explore native asset pairs on IceRoot testnet. Request a quote, review the terms and track finalized swaps with test tokens.">
+  <meta name="twitter:image" content="https://swap.iceroot.com/brand/swap-v2.png">
+  <meta name="twitter:image:alt" content="IceRoot Swap — two exchange arrows under the northern lights.">
+  <meta name="theme-color" content="#091320">
   <link rel="icon" type="image/png" href="/brand/iceroot-symbol.png">
   <link rel="stylesheet" href="/brand-fonts.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/demand.css">
+  <link rel="stylesheet" href="/market.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
@@ -18,21 +36,23 @@
       <a class="brand" href="#markets" aria-label="IceRoot Swap home"><img src="/brand/iceroot-wordmark.png" width="250" height="64" alt="IceRoot"><span class="brand-swap">Swap</span></a>
       <nav class="site-nav" aria-label="Sections">
         <a href="#markets">Markets</a>
+        <a href="#trade">Trade</a>
         <a href="#assets">Assets</a>
         <a href="#demand">Interest</a>
-        <a href="#trade">Trade</a>
       </nav>
       <div class="header-end">
         <div class="network"><span class="dot" aria-hidden="true"></span><span id="network">Connecting</span></div>
-        <a class="wallet-link" href="#wallet">Test wallet</a>
+        <a class="wallet-link" href="#wallet"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 1 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M17 14h-2"/></svg> Test wallet</a>
       </div>
     </div>
   </header>
+  <div class="sky" aria-hidden="true"></div>
   <main>
     <div class="intro" id="markets">
       <h1>Native markets</h1>
-      <p id="chain-note" class="chain-note" role="status">Connecting to IceRoot…</p>
+      <div class="chain"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg><p id="chain-note" class="chain-note" role="status">Connecting to IceRoot…</p></div>
       <button id="retry-config" class="secondary" type="button" hidden>Retry connection</button>
+      <button class="guide" id="how" type="button"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4.8 2.4c-1 .8-1.8 1.1-1.8 2.6m0 3h.01"/></svg> How swaps work</button>
     </div>
     <div class="dashboard">
         <section class="card market-card" aria-labelledby="market-title">
@@ -66,17 +86,17 @@
           </div>
         </section>
         <section id="trade" class="card trade-card" aria-labelledby="trade-title">
-          <div class="trade-heading"><h2 id="trade-title">Trade</h2></div>
+          <div class="trade-heading"><h2 id="trade-title"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h17l-5-5m6 13H4l5 5"/></svg> Trade</h2></div>
           <nav aria-label="Swap steps" class="steps">
             <button data-tab="request" aria-pressed="true">Request quote</button>
             <button data-tab="make" aria-pressed="false">Make quote</button>
             <button data-tab="take" aria-pressed="false">Take quote</button>
           </nav>
           <div id="request" class="panel">
-            <p>Choose the amounts, then share the request link with a counterparty.</p>
+            <p>Choose both amounts and share your request link.</p>
           </div>
           <div id="make" class="panel" hidden>
-            <p>Set your terms or open a request. Anyone with the signed link can accept your quote before it expires.</p>
+            <p>Anyone with your signed link can accept the quote until it expires.</p>
             <label for="request-link">Request link <span class="muted">(optional)</span></label>
             <div class="inline"><input id="request-link" type="text" spellcheck="false" autocomplete="off"><button id="load-request" class="secondary">Open</button></div>
           </div>
@@ -88,6 +108,7 @@
                 <select id="give-asset" aria-label="Asset you send"></select>
               </div>
             </div>
+            <div class="exchange"><button id="switch-sides" type="button" disabled aria-label="Reverse assets and amounts" title="Reverse assets and amounts"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V4L3 9m13-5v16l5-5"/></svg></button></div>
             <div class="asset-field">
               <label for="want-amount">You receive</label>
               <div class="asset-controls">
@@ -137,7 +158,7 @@
       <div class="market-column">
         <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
           <div class="section-head assets-heading">
-            <h2 id="assets-title">Native assets</h2>
+            <h2 id="assets-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg> Native assets <span id="asset-count" class="count"></span></h2>
             <label class="token-search">
               <span aria-hidden="true" class="search-mark"></span>
               <span class="sr-only">Search assets</span>
@@ -150,28 +171,28 @@
         </section>
         <section id="demand" class="card panel demand-card" aria-labelledby="demand-title">
           <div class="demand-head">
-            <h2 id="demand-title">Buy interest</h2>
-            <button id="demand-refresh" class="secondary" type="button" disabled>Refresh</button>
+            <h2 id="demand-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20v-6m5 6V9m6 11V4m5 16V7"/></svg> Buy interest <span class="count">24h</span></h2>
+            <button id="demand-refresh" class="secondary" type="button" disabled><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg> Refresh</button>
           </div>
           <p id="demand-state" role="status">Waiting for an IceRoot connection.</p>
           <ul id="demand-chart" aria-label="Buy interest by asset"></ul>
           <form id="demand-form" aria-describedby="demand-privacy">
-            <label for="demand-asset">Asset you want to buy</label>
+            <label for="demand-asset">Which asset would you buy?</label>
             <div class="demand-controls">
               <select id="demand-asset" required disabled>
                 <option value="">Choose an asset</option>
               </select>
               <button id="demand-submit" class="primary" type="submit" disabled>Publish interest</button>
             </div>
-            <p id="demand-privacy">The public feed shows a count per asset. Your wallet address, amount, and quote stay private.</p>
+            <p id="demand-privacy">Only the count is public. Each signal expires after 24 hours.</p>
             <p id="demand-feedback" class="message" role="status"></p>
           </form>
         </section>
       </div>
       <div class="trade-column">
         <section id="wallet" class="card panel wallet" aria-labelledby="wallet-title">
-          <h2 id="wallet-title">Test wallet</h2>
-          <p>This wallet lives in this tab. Reloading or closing it discards the key.</p>
+          <h2 id="wallet-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 1 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M17 14h-2"/></svg> Test wallet</h2>
+          <p>This wallet is temporary. Closing or reloading this tab deletes its key.</p>
           <button id="create-wallet" class="secondary" disabled>Create test wallet</button>
           <div id="wallet-open" hidden>
             <strong>Wallet address</strong>
@@ -186,18 +207,31 @@
         </section>
         <section class="card panel recent" aria-labelledby="history-title">
           <div class="section-head">
-            <h2 id="history-title">Pair activity</h2>
-            <a id="feed-link" href="/v1/swaps" target="_blank" rel="noopener">JSON feed <span aria-hidden="true">↗</span></a>
+            <h2 id="history-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l4-9 4 18 4-9h4"/></svg> Pair activity</h2>
+            <a id="feed-link" href="/v1/swaps" target="_blank" rel="noopener">JSON feed <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
           </div>
           <ul id="market-activity" class="history" aria-label="Finalized trades for this pair"></ul>
           <p id="history-note" class="message" role="status"></p>
           <div class="history-actions">
-            <button id="refresh-history" class="secondary" type="button" disabled>Refresh</button>
+            <button id="refresh-history" class="secondary" type="button" disabled><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg> Refresh</button>
             <button id="more-history" class="secondary" type="button" hidden>Load older swaps</button>
           </div>
         </section>
       </div>
     </div>
+    <footer>
+      <span>Test tokens have no monetary value.</span>
+      <a id="explorer-link" href="https://scan.iceroot.com/?net=testnet" target="_blank" rel="noopener noreferrer" hidden>Open explorer <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+    </footer>
   </main>
+  <dialog id="guide" aria-labelledby="guide-title">
+    <form method="dialog"><h2 id="guide-title">How swaps work</h2><button aria-label="Close guide"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M6 18 18 6"/></svg></button></form>
+    <ol>
+      <li><strong>Request a quote</strong>Choose what you’ll send and receive. Share the link with a trader. No wallet is needed for this step.</li>
+      <li><strong>Make a quote</strong>The other trader reviews the amounts, sets an expiry and signs a quote. Anyone with the signed link can use it before expiry.</li>
+      <li><strong>Take a quote</strong>Open the signed link. Check the asset IDs, both amounts, the fee and expiry before signing. Both transfers settle in one transaction.</li>
+    </ol>
+    <p>Buy interest is a public count of signals. It doesn’t reserve funds or create an order.</p>
+  </dialog>
 </body>
 </html>
