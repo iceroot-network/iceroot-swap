@@ -6,6 +6,7 @@
 !signer/Cargo.toml
 !signer/src/**/*.rs
 !scripts/build-signer.sh
+!scripts/start-service.sh
 !server.mjs
 !demand-store.mjs
 !web/index.html
