@@ -183,3 +183,14 @@ test('only a known asset and a browser token are accepted for demand writes', as
   assert.equal((await post({...body, asset_id: '0'.repeat(64)})).status, 404);
   assert.deepEqual((await (await get('/v1/demand')).json()).signals, []);
 });
+
+test('proxies must leave the swap page unchanged on GET and HEAD', async (t) => {
+  const {get} = await setup(t);
+  for (const method of ['GET', 'HEAD']) {
+    const page = await get('/', {method});
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('cache-control'), 'no-store, no-transform');
+    assert.match(page.headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval';/);
+    if (method === 'HEAD') assert.equal(await page.text(), '');
+  }
+});
