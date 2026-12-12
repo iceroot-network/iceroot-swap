@@ -1,0 +1,17 @@
+# Only source and public web assets go to the builder. The signer is built from scratch.
+**
+!Cargo.toml
+!Cargo.lock
+!.cargo/config.toml
+!signer/Cargo.toml
+!signer/src/**/*.rs
+!scripts/build-signer.sh
+!server.mjs
+!demand-store.mjs
+!web/index.html
+!web/*.mjs
+!web/*.css
+!web/brand/*.png
+!web/brand/*.webp
+!web/brand/fonts/*.woff2
+!web/brand/fonts/*-LICENSE.txt

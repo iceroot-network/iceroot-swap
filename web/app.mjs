@@ -36,6 +36,7 @@ const markets = createMarkets({
     }
     give.value = quote;
     want.value = base;
+    updateButtons();
     el('trade').scrollIntoView({block: 'start'});
     el('give-amount').focus({preventScroll: true});
   },
@@ -104,6 +105,8 @@ function updateButtons() {
   el('terms-action').disabled = busy || !chain || currencies.size < 2 ||
     (tab === 'make' && !wallet);
   want.disabled = currencies.size < 2;
+  el('switch-sides').disabled = busy || !want.value || !give.value || want.value === give.value;
+  el('asset-count').textContent = currencies.size ? String(currencies.size) : '';
   el('create-wallet').disabled = busy || !chain;
   el('review').disabled = busy || !wallet;
   el('submit').disabled = busy || !review;
@@ -221,6 +224,12 @@ async function refreshChain() {
   if (sequence < displayedStatusSequence) return chainStatus;
   displayedStatusSequence = sequence;
   chainStatus = status;
+  const height = String(chainStatus.height);
+  if (el('chain-note').dataset.height !== height) {
+    el('chain-note').dataset.height = height;
+    if (matchMedia('(prefers-reduced-motion: no-preference)').matches)
+      document.querySelector('.chain svg').animate([{transform:'translateY(-4px)', opacity:.3}, {transform:'none',opacity:1}], {duration:480});
+  }
   const start = chainStatus.height === 1 ? ' · Waiting for block production' : '';
   const features = chainStatus.swapsEnabled ? '' : ' · Native swaps unavailable';
   el('chain-note').textContent = 'Block ' + chainStatus.height + ' · Finalized through ' +
@@ -277,6 +286,7 @@ async function openRequest(raw, isCurrent) {
   want.value = terms.giveAsset;
   el('give-amount').value = fromUnits(terms.wantAmount, send.decimals);
   el('want-amount').value = fromUnits(terms.giveAmount, receive.decimals);
+  updateButtons();
   notify(tradeMessage, 'Request loaded. Review the amounts before signing.');
 }
 
@@ -550,6 +560,12 @@ async function loadLinkedRequest() {
 }
 
 function syncLocation() {
+  const linkedTrade = location.hash.startsWith('#quote=') || location.hash.startsWith('#request=');
+  const section = linkedTrade ? '#trade' : location.hash || '#markets';
+  for (const link of document.querySelectorAll('.site-nav a')) {
+    if (link.hash === section) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
   if (!chain) return;
   linkRevision++;
   pendingRequest = undefined;
@@ -563,9 +579,14 @@ function syncLocation() {
     want.value = '';
     el('give-amount').value = '';
     el('want-amount').value = '';
+    updateButtons();
     notify(tradeMessage, 'Loading request…');
     pendingRequest = {url: location.href, hash: location.hash, loading: false};
     void loadLinkedRequest();
+  }
+  // A shared link has no matching anchor. On narrow screens the chart comes first.
+  if (linkedTrade && matchMedia('(max-width: 899px)').matches) {
+    el('trade').scrollIntoView({block: 'start', behavior: 'instant'});
   }
 }
 
@@ -588,6 +609,7 @@ async function boot() {
     retry.disabled = false;
   }
   el('network').textContent = chain.displayName;
+  el('explorer-link').hidden = chain.network !== 'testnet';
   el('feed-link').href = chain.feed;
   el('fee-unit').textContent = nativeSymbol();
   updateButtons();
@@ -602,7 +624,18 @@ for (const button of document.querySelectorAll('[data-tab]')) {
     selectTab(button.dataset.tab);
   });
 }
+el('how').addEventListener('click', () => el('guide').showModal());
+el('switch-sides').addEventListener('click', () => {
+  if (busy || !give.value || !want.value || give.value === want.value) return;
+  [give.value, want.value] = [want.value, give.value];
+  const send = el('give-amount');
+  const receive = el('want-amount');
+  [send.value, receive.value] = [receive.value, send.value];
+  give.dispatchEvent(new Event('input', {bubbles: true}));
+  el('switch-sides').classList.toggle('flipped');
+});
 el('terms').addEventListener('input', () => {
+  updateButtons();
   pendingRequest = undefined;
   linkRevision++;
   clearShare();
