@@ -360,6 +360,8 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
       if ((method === 'GET' || method === 'HEAD') && Object.hasOwn(WEB, pathname)) {
         const [filename, contentType] = WEB[pathname];
         const bytes = await readFile(new URL('web/' + filename, import.meta.url));
+        // Serve the client unchanged, including through edge proxies.
+        response.setHeader('Cache-Control', 'no-store, no-transform');
         response.writeHead(200, {'Content-Type': contentType});
         return response.end(bytes);
       }
