@@ -29,6 +29,7 @@ RUN bash scripts/build-signer.sh
 FROM node AS runtime
 WORKDIR /app
 COPY server.mjs demand-store.mjs ./
+COPY scripts/start-service.sh ./
 COPY web/ web/
 COPY --from=signer /build/web/signer/swap_signer.js /build/web/signer/swap_signer_bg.wasm web/signer/
 RUN mkdir -m 0700 /data && chown node:node /data
@@ -37,4 +38,4 @@ USER node
 EXPOSE 3400
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO /dev/null "http://127.0.0.1:${PORT:-3400}/v1/demand" || exit 1
-CMD ["node", "server.mjs"]
+CMD ["sh", "start-service.sh"]
