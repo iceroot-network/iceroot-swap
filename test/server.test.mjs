@@ -27,6 +27,7 @@ async function setup(t, changes = {}) {
     assert.deepEqual(input.network_identifier, {blockchain: 'iceroot', network: 'testnet'});
     if (url.endsWith('/network/status')) {
       return reply({
+        current_block_timestamp: Date.now(),
         current_block_identifier: {index: indexed ? model.indexerTip : model.relayTip},
         genesis_block_identifier: {hash: (indexed && model.otherChain) || config.genesisHash},
         metadata: {
@@ -34,6 +35,10 @@ async function setup(t, changes = {}) {
         },
       });
     }
+    if (url.endsWith('/network/configuration')) return reply({
+      chain_id: config.chainId, genesis_hash: config.genesisHash, seedbed: {swaps: true},
+    });
+    if (url.endsWith('/finality/stall')) return reply({enforced: true, level: model.level ?? 'ok'});
     if (url.endsWith('/swap/list')) {
       if (model.catchingUp) return Response.json({message: 'indexer_behind', retriable: true}, {
         status: 503, headers: {'Retry-After': '3'},
@@ -44,6 +49,7 @@ async function setup(t, changes = {}) {
       return reply({swaps: rows, total_count: rows.length});
     }
     if (url.endsWith('/asset')) {
+      if (model.contention-- > 0) return reply({code: 6001, retriable: true}, 503);
       if (input.asset_id !== assetId) return reply({message: 'Asset not found'}, 404);
       return reply({asset: {currency: {metadata: {asset_id: assetId}}}});
     }
@@ -115,7 +121,7 @@ test('activity reflects inclusion, disappearance, and a different finalized fill
   const path = '/v1/activity?offer_id=' + offerId + '&tx=' + hash;
   assert.equal((await (await get(path)).json()).state, 'included');
   model.rows = [];
-  assert.equal((await (await get(path)).json()).state, 'unseen');
+  assert.deepEqual(await (await get(path)).json(), {state: 'unseen', swap: null, finalizedHeight: 5});
   model.rows = [{...row, transaction_identifier: {hash: '1'.repeat(64)}}];
   model.indexerFinal = 7;
   const other = await (await get(path)).json();
@@ -124,13 +130,17 @@ test('activity reflects inclusion, disappearance, and a different finalized fill
 });
 
 test('relay forwards only SWAP envelopes and preserves consensus refusals', async (t) => {
-  const {get, calls} = await setup(t);
+  const {get, calls, model} = await setup(t);
   const post = (transaction) => get('/v1/submit', {
     method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({transaction}),
   });
   assert.equal((await post('01010000000800' + '00'.repeat(100))).status, 400);
   assert.equal(calls.length, 0);
   const transaction = '01030000000b00' + '00'.repeat(100);
+  model.level = 'paused';
+  assert.equal((await post(transaction)).status, 503);
+  assert.ok(!calls.some(({url}) => url.endsWith('/transaction/submit')));
+  model.level = 'ok';
   const refused = await post(transaction);
   assert.equal(refused.status, 422);
   assert.equal((await refused.json()).invalid[0].error.details.refusal, 'offer_nonce_mismatch');
@@ -193,4 +203,14 @@ test('proxies must leave the swap page unchanged on GET and HEAD', async (t) => 
     assert.match(page.headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval';/);
     if (method === 'HEAD') assert.equal(await page.text(), '');
   }
+});
+
+test('a busy asset reader can retry within a single bounded read', async (t) => {
+  const {get, calls, model} = await setup(t, {contention: 1});
+  const path = '/v1/asset?id=' + assetId;
+  assert.equal((await get(path)).status, 200);
+  assert.equal(calls.filter((c) => c.url.endsWith('/asset')).length, 2);
+  model.contention = 4;
+  assert.equal((await get(path)).status, 502);
+  assert.equal(model.contention, 1);
 });

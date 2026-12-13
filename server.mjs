@@ -1,8 +1,12 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { isIP } from 'node:net';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createBoard } from './board.mjs';
+import { createWalletRelay } from './wallet-relay.mjs';
 import { createDemandStore, DemandCapacityError } from './demand-store.mjs';
 
 const TESTNET_GENESIS = '355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454';
@@ -22,6 +26,14 @@ const WEB = {
   '/brand/iceroot-symbol.png': ['brand/iceroot-symbol.png', 'image/png'],
   '/brand/iceroot-wordmark.png': ['brand/iceroot-wordmark.png', 'image/png'],
   '/brand/market-glacier.webp': ['brand/market-glacier.webp', 'image/webp'],
+  '/board.mjs': ['board.mjs', 'text/javascript; charset=utf-8'],
+  '/board.css': ['board.css', 'text/css; charset=utf-8'],
+  '/connect.mjs': ['connect.mjs', 'text/javascript; charset=utf-8'],
+  '/wallet.css': ['wallet.css', 'text/css; charset=utf-8'],
+  '/qr.mjs': ['../node_modules/qrcode-generator/dist/qrcode.mjs', 'text/javascript; charset=utf-8'],
+  '/wallet.mjs': ['wallet.mjs', 'text/javascript; charset=utf-8'],
+  '/wallet/desktop': ['wallet.html', 'text/html; charset=utf-8'],
+  '/wallet/mobile': ['wallet.html', 'text/html; charset=utf-8'],
   '/app.mjs': ['app.mjs', 'text/javascript; charset=utf-8'],
   '/markets.mjs': ['markets.mjs', 'text/javascript; charset=utf-8'],
   '/market-data.mjs': ['market-data.mjs', 'text/javascript; charset=utf-8'],
@@ -80,6 +92,11 @@ export function readConfig(env = process.env) {
     indexer: apiBase(env.SWAP_INDEXER_URL ?? 'https://api-testnet.iceroot.com/indexer/api', 'SWAP_INDEXER_URL'),
     feed,
     demandDb: env.SWAP_DEMAND_DB ?? '.local/demand.sqlite',
+    boardDb: env.SWAP_BOARD_DB,
+    boardKey: env.SWAP_BOARD_KEY,
+    boardOrigin: env.SWAP_BOARD_ORIGIN,
+    boardIpHeader: env.SWAP_BOARD_IP_HEADER,
+    boardWrites: env.SWAP_BOARD_WRITES !== 'off',
   };
 }
 
@@ -96,16 +113,49 @@ async function readJson(request, maxLength = 68000) {
   if (Number(request.headers['content-length']) > maxLength) {
     throw new HttpError(413, 'Request body too large');
   }
-  let body = '';
-  for await (const chunk of request.setEncoding('utf8')) {
-    body += chunk;
-    if (body.length > maxLength) throw new HttpError(413, 'Request body too large');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({destroyOnReturn: false})) {
+    size += chunk.length;
+    if (size > maxLength) throw new HttpError(413, 'Request body too large');
+    chunks.push(chunk);
   }
   try {
-    return JSON.parse(body);
+    return JSON.parse(new TextDecoder('utf8', {fatal: true}).decode(Buffer.concat(chunks)));
   } catch {
     throw new HttpError(400, 'Invalid JSON');
   }
+}
+
+// Browser lookups keep account and transaction references out of request URLs.
+// GET remains available to existing clients.
+async function lookup(request, url, keys) {
+  if (request.method === 'GET') return url.searchParams;
+  const site = request.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin') throw new HttpError(403, 'Use the Swap page');
+  const input = await readJson(request, 512);
+  if (url.search || !input || typeof input !== 'object' || Array.isArray(input) ||
+      Object.entries(input).some(([key, value]) => !keys.includes(key) || typeof value !== 'string')) {
+    throw new HttpError(400, 'Invalid lookup');
+  }
+  return new URLSearchParams(input);
+}
+
+// Group temporary IPv6 addresses by /64. A mapped IPv4 address shares the
+// corresponding IPv4 budget. Ignore forwarding chains, ports and zone IDs.
+function sourceBucket(address) {
+  if (!address || address.length > 45 || address.includes('%')) return null;
+  const version = isIP(address);
+  if (version !== 6) return version === 4 ? address : null;
+  const normalized = new URL('http://[' + address + ']').hostname.slice(1, -1);
+  const [prefix, suffix] = normalized.split('::');
+  const left = prefix ? prefix.split(':') : [];
+  const right = suffix ? suffix.split(':') : [];
+  const words = [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  if (words.slice(0, 6).join(':') === '0:0:0:0:0:ffff') {
+    return words.slice(6).map((s) => Number.parseInt(s, 16)).flatMap((n) => [n >> 8, n & 255]).join('.');
+  }
+  return words.slice(0, 4).join(':');
 }
 
 function parameter(value, regex, name) {
@@ -184,14 +234,21 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     let reply;
     let data;
     try {
-      reply = await fetcher(base + path, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({network_identifier, ...values}),
-        signal: AbortSignal.timeout(7500),
-        redirect: 'error',
-      });
-      data = await reply.json();
+      // Some relays allow just one asset or account reader at a time.
+      // Retry only explicit read contention, within the original timeout.
+      const signal = AbortSignal.timeout(7500);
+      const lookup = ['/asset', '/asset/list', '/account/details'].includes(path);
+      for (let attempt = 0; ; attempt++) {
+        reply = await fetcher(base + path, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({network_identifier, ...values}),
+          signal, redirect: 'error',
+        });
+        data = await reply.json();
+        if (!lookup || attempt === 2 || reply.status !== 503 || data.retriable !== true || data.code !== 6001) break;
+        await delay(50 * (attempt + 1) + Math.random() * 50, undefined, {signal});
+      }
     } catch {
       throw new HttpError(502, 'IceRoot endpoint unavailable');
     }
@@ -207,7 +264,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     return {status: reply.status, data};
   }
 
-  async function status(base, requireFinality) {
+  async function status(base, requireFinality, requireFresh = false) {
     const {data} = await upstream(base, '/network/status');
     const height = data.current_block_identifier?.index;
     const finalizedHeight = data.metadata?.finalized_height;
@@ -220,7 +277,26 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     if (!Number.isSafeInteger(height) || height < 1 || (requireFinality && !validFinality)) {
       throw new HttpError(503, 'IceRoot finality status is unavailable');
     }
+    if (requireFresh && height > 1 && (!Number.isSafeInteger(data.current_block_timestamp) ||
+        Math.abs(Date.now() - data.current_block_timestamp) > 120_000 || data.sync_status?.synced === false)) {
+      throw new HttpError(503, 'IceRoot tip is stale. Wait for the relay to sync.');
+    }
     return {height, finalizedHeight: validFinality ? finalizedHeight : null};
+  }
+
+  async function swapStatus() {
+    const [chain, {data: features}, {data: stall}] = await Promise.all([
+      status(config.relay, true, true),
+      upstream(config.relay, '/network/configuration'),
+      upstream(config.relay, '/finality/stall'),
+    ]);
+    if (chain.height > 0xffffffff || features.genesis_hash !== network.genesisHash ||
+        features.chain_id !== network.chainId || (stall.enforced !== false &&
+          !(stall.enforced === true && ['ok', 'stalled', 'paused'].includes(stall.level)))) {
+      throw new HttpError(503, 'IceRoot swap status is unavailable');
+    }
+    const paused = stall.level === 'paused';
+    return {...chain, paused, swapsEnabled: !paused && features.seedbed?.swaps === true};
   }
 
   async function assetDetails(asset_id) {
@@ -254,7 +330,20 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
     };
   }
 
-  const server = createServer(async (request, response) => {
+  function source(request) {
+    const name = config.boardIpHeader;
+    const forwarded = ['cf-connecting-ip', 'x-real-ip'].includes(name) ? request.headers[name] : null;
+    return sourceBucket(forwarded) ?? sourceBucket(request.socket.remoteAddress) ?? 'unknown';
+  }
+
+  const board = createBoard({
+    config, network, source, readJson, writeJson, HttpError, status, swapStatus, upstream,
+    path: config.boardDb ?? (demandDb === ':memory:' ? ':memory:' : join(dirname(demandDb), 'board.sqlite')),
+  });
+  const walletRelay = createWalletRelay({readJson, writeJson, HttpError, source});
+  const server = createServer({
+    requestTimeout: 12_000, headersTimeout: 10_000, connectionsCheckingInterval: 2000,
+  }, async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -268,6 +357,10 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
       const url = new URL(request.url, 'http://local');
       const {pathname, searchParams} = url;
       const method = request.method;
+      if (pathname === '/v1/requests' || pathname.startsWith('/v1/requests/')) {
+        return await board.route(request, response, url);
+      }
+      if (pathname.startsWith('/v1/wallet/')) return await walletRelay(request, response, url);
       publicFeed = method === 'GET' && (pathname === '/v1/swaps' || pathname === '/v1/demand');
       if (method === 'GET' && pathname === '/v1/swaps') {
         return writeJson(response, 200, await swaps(searchParams, true), true);
@@ -303,9 +396,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
         return writeJson(response, 200, {...network, feed: config.feed});
       }
       if (method === 'GET' && pathname === '/v1/status') {
-        const chain = await status(config.relay, true);
-        const {data} = await upstream(config.relay, '/network/configuration');
-        return writeJson(response, 200, {...chain, swapsEnabled: data.seedbed?.swaps === true});
+        return writeJson(response, 200, await swapStatus());
       }
       if (method === 'GET' && pathname === '/v1/assets') {
         const offset = uint(searchParams.get('offset'), 0, 0, 1000000, 'offset');
@@ -317,12 +408,14 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
         const asset_id = parameter(searchParams.get('id'), HEX_ID, 'asset ID');
         return writeJson(response, 200, await assetDetails(asset_id));
       }
-      if (method === 'GET' && pathname === '/v1/account') {
-        const address = parameter(searchParams.get('address'), ADDRESS, 'address');
+      if ((method === 'GET' || method === 'POST') && pathname === '/v1/account') {
+        const params = await lookup(request, url, ['address']);
+        const address = parameter(params.get('address'), ADDRESS, 'address');
         await status(config.relay, false);
         const {data} = await upstream(config.relay, '/account/details', {
           account_identifier: {address}, include_keys: true,
         });
+        if (data.address !== address) throw new HttpError(502, 'IceRoot returned a different account');
         return writeJson(response, 200, data);
       }
       if (method === 'GET' && pathname === '/v1/fees') {
@@ -334,24 +427,33 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
           addonBytes: data.fees.add_on_bytes.SWAP,
         });
       }
-      if (method === 'GET' && pathname === '/v1/activity') {
-        const id = parameter(searchParams.get('offer_id'), HEX_ID, 'offer ID');
-        const hash = parameter(searchParams.get('tx'), HEX_ID, 'transaction ID');
+      if ((method === 'GET' || method === 'POST') && pathname === '/v1/activity') {
+        const params = await lookup(request, url, ['offer_id', 'tx', 'taker']);
+        const id = parameter(params.get('offer_id'), HEX_ID, 'offer ID');
+        const hash = params.has('tx') ? parameter(params.get('tx'), HEX_ID, 'transaction ID') : null;
+        const taker = params.has('taker') ? parameter(params.get('taker'), ADDRESS, 'taker') : null;
+        if (!hash && !taker) throw new HttpError(400, 'Provide a transaction ID or taker');
         const result = await swaps(new URLSearchParams({offer_id: id, limit: '1'}), false);
         const [row] = result.swaps;
-        if (!row) return writeJson(response, 200, {state: 'unseen', swap: null});
+        if (!row) return writeJson(response, 200, {
+          state: 'unseen', swap: null,
+          finalizedHeight: result.total_count === 0 ? result.finalized_height : null,
+        });
+        if (row.offer_id !== id || !HEX_ID.test(row.transaction_identifier?.hash) ||
+            (taker && !ADDRESS.test(row.taker))) throw new HttpError(502, 'IceRoot returned invalid swap details');
+        const matches = (!hash || row.transaction_identifier.hash === hash) && (!taker || row.taker === taker);
         const finalized = result.finalized_height !== null &&
           row.block_identifier.index <= result.finalized_height;
         return writeJson(response, 200, {
-          state: row.transaction_identifier.hash === hash ? (finalized ? 'finalized' : 'included') : 'other-fill',
+          state: matches ? (finalized ? 'finalized' : 'included') : 'other-fill',
           swap: row, finalized,
         });
       }
       if (method === 'POST' && pathname === '/v1/submit') {
         const payload = await readJson(request);
         if (!isSwapEnvelope(payload?.transaction)) throw new HttpError(400, 'Expected a signed native SWAP');
-        const chain = await status(config.relay, true);
-        if (chain.height < 2) throw new HttpError(503, 'IceRoot block production has not started');
+        const chain = await swapStatus();
+        if (chain.height < 2 || !chain.swapsEnabled) throw new HttpError(503, 'Native swaps are unavailable');
         const {status: code, data} = await upstream(config.relay, '/transaction/submit', {
           transactions: [{signed_transaction: payload.transaction}],
         }, true);
@@ -377,7 +479,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
       }, publicFeed);
     }
   });
-  server.once('close', () => demand?.close());
+  server.once('close', () => { board.close(); demand?.close(); });
   return server;
 }
 

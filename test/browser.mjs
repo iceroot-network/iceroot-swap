@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { chromium } from 'playwright';
+import {engine} from './engine.mjs';
 import { makeServer, readConfig } from '../server.mjs';
 import { ROOT, makeRequestLink, readLink } from '../web/protocol.mjs';
 
@@ -29,7 +29,7 @@ async function fixture(t, routes = {}, contextOptions = {}, network = config) {
       asset.metadata.asset_id === url.searchParams.get('id'))}),
     '/v1/swaps': () => ({...scope, finalized_height: 42, swaps: [], total_count: 0}),
   };
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   t.after(() => browser.close());
   async function newTab() {
     const context = await browser.newContext(contextOptions);
@@ -214,13 +214,15 @@ test('mobile tab order follows the trading panel and decimal comma gets specific
   const terms = readLink(await page.locator('#share-link').inputValue(), 'request', config);
   assert.equal(terms.giveAmount, selected === ROOT ? '125000000' : '125');
   await page.locator('#terms-action').focus();
-  await page.keyboard.press('Tab');
-  assert.equal(await page.locator(':focus').getAttribute('id'), 'share-link');
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  assert.equal(await page.locator(':focus').getAttribute('id'), 'token-search');
-  await page.keyboard.press('Shift+Tab');
-  assert.equal(await page.locator(':focus').getAttribute('id'), 'copy-link');
+  const order = ['terms-action', 'post-request', 'share-link', 'copy-link', 'board-refresh'];
+  for (const id of order.slice(1)) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator(':focus').getAttribute('id'), id);
+  }
+  for (const id of order.slice(0, -1).reverse()) {
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.locator(':focus').getAttribute('id'), id);
+  }
 });
 
 test('interest labels previous figures during a stalled refresh and clears them after recovery', async (t) => {

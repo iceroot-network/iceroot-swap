@@ -18,6 +18,8 @@ struct Input {
     maker: String,
     taker: String,
     nonce: String,
+    copper: String,
+    nickel: String,
     transfer_fees: Fees,
     create_fees: Fees,
 }
@@ -71,7 +73,7 @@ fn fixture(input: Input) -> Result<Vec<serde_json::Value>> {
             builder
                 .asset_create(
                     "Swap Copper",
-                    "SWCOPPER",
+                    &input.copper,
                     2,
                     100_000,
                     None,
@@ -83,7 +85,7 @@ fn fixture(input: Input) -> Result<Vec<serde_json::Value>> {
             builder
                 .asset_create(
                     "Swap Nickel",
-                    "SWNICKEL",
+                    &input.nickel,
                     2,
                     100_000,
                     None,

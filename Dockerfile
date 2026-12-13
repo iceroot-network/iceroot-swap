@@ -25,10 +25,16 @@ COPY signer/ signer/
 COPY scripts/build-signer.sh scripts/
 RUN bash scripts/build-signer.sh
 
-# The server uses only Node built-ins. Only the interest database requires write access.
+FROM node AS packages
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+# All QR encoding runs locally in the browser. Only the databases require write access.
 FROM node AS runtime
 WORKDIR /app
-COPY server.mjs demand-store.mjs ./
+COPY --from=packages /app/node_modules/qrcode-generator/dist/qrcode.mjs node_modules/qrcode-generator/dist/
+COPY server.mjs demand-store.mjs board.mjs board-store.mjs wallet-relay.mjs ./
 COPY scripts/start-service.sh ./
 COPY web/ web/
 COPY --from=signer /build/web/signer/swap_signer.js /build/web/signer/swap_signer_bg.wasm web/signer/

@@ -134,26 +134,7 @@ impl Wallet {
     ) -> Result<Value> {
         let scope = network.scope()?;
         let rules = rules();
-        let swap = read_swap(&input.body, &rules)?;
-        verify_maker(&swap, input.maker_key.as_deref(), &scope)?;
-        if *swap.offer().maker() == self.address() {
-            return Err("Use a different wallet to take this quote".into());
-        }
-        let nonce = input.taker_nonce.parse().map_err(message)?;
-        let builder = Builder::new(self.address(), nonce, Amount::ZERO, &scope, &rules);
-        let unsigned = builder
-            .swap(*swap.offer(), swap.witness().to_vec())
-            .map_err(message)?;
-        // The codec checks witness shape; a placeholder supplies its byte length before approval.
-        let shape = Witness {
-            scheme: SchemeId::MlDsa65,
-            member: 0,
-            public_key: (nonce == 1).then(|| public_key_of(&self.0)),
-            signature: AnySignature::from_bytes(SchemeId::MlDsa65, &[0; SIGNATURE_LEN])
-                .map_err(message)?,
-        };
-        let skeleton = Transaction::from_parts(&unsigned, &[shape], &rules).map_err(message)?;
-        let fee = input.fees.for_transaction(&skeleton)?;
+        let (swap, nonce, fee) = preview(self.address(), &scope, &rules, input)?;
         let Some(approved_fee) = approved_fee else {
             return Ok(json!({ "fee": fee.to_string() }));
         };
@@ -226,11 +207,23 @@ fn read_swap(body: &str, rules: &TxRules) -> Result<Swap> {
         return Err("Quote is too large".into());
     }
     let bytes = hex::decode(body).map_err(message)?;
-    Swap::from_bytes(&bytes, rules.max_witness_entries).map_err(message)
+    let swap = Swap::from_bytes(&bytes, rules.max_witness_entries).map_err(message)?;
+    if swap.witness().len() != 1
+        || swap.witness()[0].member != 0
+        || hex::encode(&swap.to_bytes()) != body
+    {
+        return Err("Expected a canonical single-key offer".into());
+    }
+    Ok(swap)
 }
 
 #[cfg(target_arch = "wasm32")]
-fn verify_maker(swap: &Swap, registered_key: Option<&str>, scope: &SigningScope) -> Result<()> {
+fn verify_maker(
+    swap: &Swap,
+    registered_key: Option<&str>,
+    scope: &SigningScope,
+) -> Result<AnyPublicKey> {
+    check_primitives()?;
     let key = match (registered_key, swap.carried_key()) {
         (Some(key), None) => {
             let bytes = hex::decode(key).map_err(message)?;
@@ -243,7 +236,9 @@ fn verify_maker(swap: &Swap, registered_key: Option<&str>, scope: &SigningScope)
         transactions: Sampling { every: 0 },
         consensus_objects: AfterAccept,
     };
-    verify_offer_witness(swap, &Authentication::Key(key), scope, &policy).map_err(message)
+    verify_offer_witness(swap, &Authentication::Key(key.clone()), scope, &policy)
+        .map_err(message)?;
+    Ok(key)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -262,6 +257,48 @@ fn quote_terms(body: &str) -> Result<Value> {
     }))
 }
 
+#[cfg(target_arch = "wasm32")]
+fn preview(
+    taker: Address,
+    scope: &SigningScope,
+    rules: &TxRules,
+    input: &TakeInput,
+) -> Result<(Swap, u64, u128)> {
+    let swap = read_swap(&input.body, rules)?;
+    let key = verify_maker(&swap, input.maker_key.as_deref(), scope)?;
+    if *swap.offer().maker() == taker {
+        return Err("Use a different wallet to take this quote".into());
+    }
+    let nonce = input.taker_nonce.parse().map_err(message)?;
+    // Use an address matching the placeholder key for the length-only transaction.
+    // Actual signing always builds a fresh transaction with the real taker.
+    let shape_sender = if nonce == 1 {
+        Address::from_public_key(&key)
+    } else {
+        taker
+    };
+    let builder = Builder::new(shape_sender, nonce, Amount::ZERO, scope, rules);
+    let unsigned = builder
+        .swap(*swap.offer(), swap.witness().to_vec())
+        .map_err(message)?;
+    // The codec checks witness shape; a placeholder supplies its byte length before approval.
+    let shape = Witness {
+        scheme: SchemeId::MlDsa65,
+        member: 0,
+        public_key: (nonce == 1).then_some(key),
+        signature: AnySignature::from_bytes(SchemeId::MlDsa65, &[0; SIGNATURE_LEN])
+            .map_err(message)?,
+    };
+    let skeleton = Transaction::from_parts(&unsigned, &[shape], rules).map_err(message)?;
+    let fee = input.fees.for_transaction(&skeleton)?;
+    if skeleton.len() > 32768 || nonce == 0 {
+        return Err("Unsupported swap size or nonce".into());
+    }
+    Ok((swap, nonce, fee))
+}
+
+#[cfg(target_arch = "wasm32")]
+mod file;
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
@@ -327,6 +364,54 @@ mod browser {
                 .map(|result| result.to_string())
                 .map_err(js_error)
         }
+    }
+
+    fn scope(network: &str) -> std::result::Result<SigningScope, JsError> {
+        serde_json::from_str::<Network>(network)
+            .map_err(js_error)?
+            .scope()
+            .map_err(js_error)
+    }
+
+    #[wasm_bindgen]
+    pub fn valid_address(address: &str) -> bool {
+        Address::parse(address, Hrp::Tice).is_ok_and(|a| a.to_text(Hrp::Tice) == address)
+    }
+
+    #[wasm_bindgen]
+    pub fn verify_quote(
+        network: &str,
+        body: &str,
+        maker_key: Option<String>,
+    ) -> std::result::Result<String, JsError> {
+        let swap = read_swap(body, &rules()).map_err(js_error)?;
+        verify_maker(&swap, maker_key.as_deref(), &scope(network)?).map_err(js_error)?;
+        inspect_quote(body)
+    }
+
+    #[wasm_bindgen]
+    pub fn offer_file(network: &str, body: &str) -> std::result::Result<String, JsError> {
+        scope(network)?;
+        let swap = read_swap(body, &rules()).map_err(js_error)?;
+        Ok(file::encode(&swap))
+    }
+
+    #[wasm_bindgen]
+    pub fn offer_body(network: &str, text: &str) -> std::result::Result<String, JsError> {
+        scope(network)?;
+        file::decode(text).map_err(js_error)
+    }
+
+    #[wasm_bindgen]
+    pub fn preview_take(
+        network: &str,
+        address: &str,
+        input: &str,
+    ) -> std::result::Result<String, JsError> {
+        let taker = Address::parse(address, Hrp::Tice).map_err(js_error)?;
+        let input = serde_json::from_str(input).map_err(js_error)?;
+        let (_, _, fee) = preview(taker, &scope(network)?, &rules(), &input).map_err(js_error)?;
+        Ok(fee.to_string())
     }
 
     #[wasm_bindgen]
