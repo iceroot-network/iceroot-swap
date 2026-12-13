@@ -383,3 +383,14 @@ dialog p { border-top:1px solid var(--rule); padding-top:14px; font-size:14px; }
   .network { font-size:11px; }
   .brand-swap { font-size:13px; }
 }
+
+.key-warning {
+  padding: 10px 13px;
+  border-left: 3px solid #edba72;
+  background: #e9aa490f;
+  color: #ebd5b6;
+  font-size: .875rem;
+  line-height: 1.45;
+  margin: 12px 0;
+}
+.key-warning strong { color: #ffce8c; }
