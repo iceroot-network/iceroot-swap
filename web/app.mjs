@@ -1,5 +1,7 @@
 import { ROOT, assetId, checkFunds, fromUnits, makeQuoteLink, makeRequestLink, readLink, toUnits } from './protocol.mjs';
 import { createMarkets } from './markets.mjs';
+import { createBoard } from './board.mjs';
+import { connector, confirmOffer, cancelApproval } from './wallet.mjs';
 import { createDemand } from './demand.mjs';
 
 const el = (id) => document.getElementById(id);
@@ -24,6 +26,15 @@ let busy = false;
 let termsRevision = 0;
 let linkRevision = 0;
 let pendingRequest;
+let loadedRequest = '';
+let reviewRevision = 0;
+let complete = false;
+let activityLoading = false;
+
+const board = createBoard({
+  chain: () => chain, wallet: () => wallet?.address(), currentTerms, currencies,
+  amountText, requireActiveChain, getSigner, loadAssets, signReply, reviewReply,
+});
 
 const markets = createMarkets({
   onUsePair(base, quote) {
@@ -63,7 +74,7 @@ const demand = createDemand({
 async function api(path, options) {
   let response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(path, {signal: AbortSignal.timeout(15000), redirect: 'error', credentials: 'omit', ...options});
   } catch (cause) {
     throw Object.assign(new Error('IceRoot endpoint unavailable', {cause}), {retryable: true});
   }
@@ -103,13 +114,16 @@ async function run(action, message = tradeMessage) {
 
 function updateButtons() {
   el('terms-action').disabled = busy || !chain || currencies.size < 2 ||
-    (tab === 'make' && !wallet);
+    (tab === 'make' && (!wallet || !complete || el('request-link').value !== loadedRequest));
   want.disabled = currencies.size < 2;
   el('switch-sides').disabled = busy || !want.value || !give.value || want.value === give.value;
   el('asset-count').textContent = currencies.size ? String(currencies.size) : '';
-  el('create-wallet').disabled = busy || !chain;
+  board.update({busy, tab});
+  for (const button of document.querySelectorAll('[data-connect], #create-wallet, #disconnect-wallet')) {
+    button.disabled = busy || !chain;
+  }
   el('review').disabled = busy || !wallet;
-  el('submit').disabled = busy || !review;
+  el('submit').disabled = busy || !review || Boolean(activity) || !complete;
   el('refresh-history').disabled = busy || !chain || Boolean(historyLoad);
   el('more-history').disabled = busy || Boolean(historyLoad);
 }
@@ -123,15 +137,16 @@ function selectTab(next) {
   el('terms').hidden = tab === 'take';
   el('expiry').hidden = tab !== 'make';
   el('expiry-blocks').disabled = tab !== 'make';
-  el('terms-action').textContent = tab === 'make' ? 'Sign quote' : 'Create request link';
+  el('terms-action').textContent = tab === 'make' ? 'Review offer' : 'Share privately';
   clearShare();
   clearReview();
-  notify(tradeMessage, tab === 'make' && !wallet ? 'Create a test wallet to sign a quote.' :
-    tab === 'take' && !wallet ? 'Create a test wallet to review and accept this quote.' : '');
+  notify(tradeMessage, tab === 'make' && !wallet ? 'Connect a wallet or create a temporary test wallet to sign.' :
+    tab === 'take' && !wallet ? 'Connect a wallet or create a temporary test wallet to review this quote.' : '');
   updateButtons();
 }
 
 function clearReview() {
+  reviewRevision++;
   review = undefined;
   el('review-panel').hidden = true;
   updateButtons();
@@ -198,13 +213,9 @@ function currentTerms() {
 
 async function getSigner() {
   if (!signer) {
-    signer = await import('/signer/swap_signer.js');
-    try {
-      await signer.default();
-    } catch (error) {
-      signer = undefined;
-      throw error;
-    }
+    const module = await import('/signer/swap_signer.js');
+    await module.default();
+    signer = module;
   }
   return signer;
 }
@@ -224,6 +235,7 @@ async function refreshChain() {
   if (sequence < displayedStatusSequence) return chainStatus;
   displayedStatusSequence = sequence;
   chainStatus = status;
+  board.tip(status.height);
   const height = String(chainStatus.height);
   if (el('chain-note').dataset.height !== height) {
     el('chain-note').dataset.height = height;
@@ -231,7 +243,7 @@ async function refreshChain() {
       document.querySelector('.chain svg').animate([{transform:'translateY(-4px)', opacity:.3}, {transform:'none',opacity:1}], {duration:480});
   }
   const start = chainStatus.height === 1 ? ' · Waiting for block production' : '';
-  const features = chainStatus.swapsEnabled ? '' : ' · Native swaps unavailable';
+  const features = chainStatus.paused ? ' · Consensus paused' : chainStatus.swapsEnabled ? '' : ' · Native swaps unavailable';
   el('chain-note').textContent = 'Block ' + chainStatus.height + ' · Finalized through ' +
     chainStatus.finalizedHeight + start + features;
   el('chain-note').dataset.error = 'false';
@@ -240,14 +252,21 @@ async function refreshChain() {
 
 async function requireActiveChain() {
   const status = await refreshChain();
-  if (!status.swapsEnabled || status.height === 1) {
+  if (status.paused) throw new Error('Consensus paused. Wait before trading.');
+  if (!status.swapsEnabled || !Number.isInteger(status.height) || status.height < 2 || status.height > 0xffffffff) {
     throw new Error('Native swaps are waiting for block production on this chain');
   }
   return status;
 }
 
+function lookup(path, fields) {
+  return api(path, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(fields),
+  });
+}
+
 async function account(address) {
-  return api('/v1/account?' + new URLSearchParams({address}));
+  return lookup('/v1/account', {address});
 }
 
 function auth(info) {
@@ -255,6 +274,11 @@ function auth(info) {
   if (!info.exists) throw new Error('Fund the wallet before trading');
   if (record?.state !== 'none' && record?.state !== 'key') {
     throw new Error('This starter supports single-key accounts');
+  }
+  if (typeof info.nonce !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(info.nonce) ||
+      BigInt(info.nonce) >= (1n << 64n) - 1n || (record.state === 'none') !== (info.nonce === '0') ||
+      (record.state === 'key' && !record.key)) {
+    throw new Error('Unsupported account nonce or key');
   }
   if (info.nonce !== info.mempool_nonce) {
     throw new Error('An earlier wallet transaction is pending. Wait for inclusion and try again');
@@ -282,6 +306,7 @@ async function openRequest(raw, isCurrent) {
   ]);
   if (!isCurrent()) return;
   clearShare();
+  loadedRequest = raw;
   give.value = terms.wantAsset;
   want.value = terms.giveAsset;
   el('give-amount').value = fromUnits(terms.wantAmount, send.decimals);
@@ -292,32 +317,102 @@ async function openRequest(raw, isCurrent) {
 
 async function signTerms() {
   clearShare();
+  if (tab === 'make' && loadedRequest !== el('request-link').value) {
+    throw new Error('Open the new request before signing.');
+  }
   const terms = currentTerms();
   if (tab === 'request') {
     return showShare(makeRequestLink(location.origin + '/', chain, terms), 'Request link',
       'Send this to your counterparty and ask them to return a signed quote.');
   }
   const revision = termsRevision;
-  const expiryBlocks = Number(el('expiry-blocks').value);
-  const [status, info] = await Promise.all([requireActiveChain(), account(wallet.address())]);
-  if (revision !== termsRevision) return;
-  const record = auth(info);
-  checkFunds(info, terms.giveAsset, terms.giveAmount);
-  const expiryHeight = status.height + expiryBlocks;
-  const body = wallet.sign_quote(JSON.stringify(chain), JSON.stringify({
-    ...terms, expiryHeight, makerNonce: info.nonce, carryKey: record.state === 'none',
-  }));
+  const address = wallet.address();
+  const blocks = Number(el('expiry-blocks').value);
+  if (!Number.isInteger(blocks) || blocks < 2 || blocks > 720) throw new Error('Choose 2 to 720 blocks');
+  const {height} = await requireActiveChain();
+  const expiryHeight = height + blocks;
+  const body = await signOffer(terms, expiryHeight, address, () => revision === termsRevision, false);
+  if (!body) return;
   showShare(makeQuoteLink(location.origin + '/', chain, body), 'Signed quote link',
-    'Valid before block ' + expiryHeight + ' while your nonce and available balance allow the swap.');
+    'Anyone with this offer can take it before block ' + expiryHeight + '. No funds are reserved.');
 }
 
-async function prepareTake(body) {
-  const {inspect_quote} = await getSigner();
-  const terms = JSON.parse(inspect_quote(body));
+// A board action runs independently of the link form. Take the same signing lock for both.
+async function exclusive(action) {
+  if (busy) throw new Error('Finish your current wallet action first.');
+  busy = true;
+  updateButtons();
+  try {
+    return await action();
+  } finally {
+    busy = false;
+    updateButtons();
+  }
+}
+
+function signReply(terms, expiryHeight, address, current) {
+  return exclusive(() => signOffer(terms, expiryHeight, address, current, true));
+}
+
+async function signOffer(terms, expiryHeight, address, current, forBoard) {
+  const active = wallet;
+  const network = JSON.stringify(chain);
+  async function check() {
+    if (!current() || !complete || !active || wallet !== active || active.address() !== address) {
+      throw new Error('Wallet or terms changed. Start again.');
+    }
+    const [status, info] = await Promise.all([requireActiveChain(), account(address)]);
+    const record = auth(info);
+    checkFunds(info, terms.giveAsset, terms.giveAmount);
+    if (!Number.isInteger(expiryHeight) || expiryHeight > 0xffffffff || expiryHeight <= status.height + 1 ||
+        expiryHeight > status.height + 720) throw new Error('Choose a new expiry before signing.');
+    if (!current() || wallet !== active || !complete) throw new Error('Offer review cancelled.');
+    return {makerNonce: info.nonce, carryKey: record.state === 'none', key: record.key};
+  }
+  const codec = await getSigner();
+  const initial = await check();
+  const {makerNonce, carryKey, key} = initial;
+  const payload = {...terms, expiryHeight, makerNonce};
+  let body, offerId;
+  if (active.connected) {
+    const result = await connector.signSwapOffer(payload);
+    body = codec.offer_body(network, result.offerFile);
+    offerId = result.offerId;
+  } else {
+    if (!await confirmOffer([
+      ['Site', location.origin], ['Network', chain.displayName], ['Maker', address],
+      ['Send', amountText(terms.giveAmount, currencies.get(terms.giveAsset)), terms.giveAsset],
+      ['Receive', amountText(terms.wantAmount, currencies.get(terms.wantAsset)), terms.wantAsset],
+      ['Maker nonce', makerNonce], ['Expires at block', expiryHeight + ' · Last fill ' + (expiryHeight - 1)],
+      ['Signing fee', '0 ' + nativeSymbol()],
+    ], forBoard)) return;
+    if (JSON.stringify(await check()) !== JSON.stringify(initial)) {
+      throw new Error('Account changed. Review the offer again.');
+    }
+    body = active.sign_quote(network, JSON.stringify({...payload, carryKey}));
+  }
+  const signed = JSON.parse(codec.verify_quote(network, body, key));
+  if (!current() || wallet !== active || signed.maker !== address || (offerId && offerId !== signed.offerId) ||
+      Object.entries(payload).some(([name, value]) => signed[name] !== value)) {
+    throw new Error('The signed offer does not match the approved terms. A copy may already exist.');
+  }
+  if (active.connected && JSON.stringify(await check()) !== JSON.stringify(initial)) {
+    throw new Error('Account changed after approval. A signed copy may already exist.');
+  }
+  return body;
+}
+
+async function prepareTake(body, request) {
+  if (!wallet || !complete || currencies.size < 2) throw new Error('Connect a wallet and refresh the asset list.');
+  const active = wallet;
+  const codec = await getSigner();
+  const terms = JSON.parse(codec.inspect_quote(body));
+  if (request) await board.check(request, body);
   const [status, maker, taker, fees, send, receive] = await Promise.all([
-    requireActiveChain(), account(terms.maker), account(wallet.address()), api('/v1/fees'),
+    requireActiveChain(), account(terms.maker), account(active.address()), api('/v1/fees'),
     lookupCurrency(terms.wantAsset), lookupCurrency(terms.giveAsset),
   ]);
+  if (wallet !== active) throw new Error('Wallet changed. Review the quote again.');
   const makerAuth = auth(maker);
   auth(taker);
   if (maker.nonce !== terms.makerNonce) throw new Error('The maker nonce changed. Ask for a new quote');
@@ -326,77 +421,155 @@ async function prepareTake(body) {
   const input = {
     body, makerKey: makerAuth.key ?? null, takerNonce: (BigInt(taker.nonce) + 1n).toString(), fees,
   };
-  const {fee} = JSON.parse(wallet.review_take(JSON.stringify(chain), JSON.stringify(input)));
+  const fee = codec.preview_take(JSON.stringify(chain), active.address(), JSON.stringify(input));
   checkFunds(taker, terms.wantAsset, terms.wantAmount, fee);
-  return {terms, input, fee, send, receive};
+  return {terms, input, fee, send, receive, request, active};
+}
+
+function reviewReply(body, request) {
+  return exclusive(async () => {
+    pendingRequest = undefined;
+    selectTab('take');
+    el('quote-link').value = '';
+    const revision = reviewRevision;
+    const next = await prepareTake(body, request);
+    if (revision !== reviewRevision) return;
+    displayReview(next);
+    el('review-panel').scrollIntoView({block: 'center'});
+    el('review-account').tabIndex = -1;
+    el('review-account').focus({preventScroll: true});
+  });
 }
 
 function displayReview(result) {
-  const {terms, fee, send, receive} = result;
+  const {terms, fee, send, receive, input, active} = result;
+  el('review-account').textContent = (active.connected ? 'Connected · ' + connector.kind : 'Temporary · this tab') +
+    ' · ' + chain.displayName + ' · ' + active.address();
   el('take-send').textContent = amountText(terms.wantAmount, send);
   el('take-receive').textContent = amountText(terms.giveAmount, receive);
   el('take-fee').textContent = amountText(fee, currencies.get(ROOT));
-  el('take-expiry').textContent = terms.expiryHeight;
+  el('take-expiry').textContent = terms.expiryHeight + ' · Last fill ' + (terms.expiryHeight - 1);
   el('take-maker').textContent = terms.maker;
+  el('take-maker-nonce').textContent = terms.makerNonce;
+  el('take-nonce').textContent = input.takerNonce;
   el('take-send-id').textContent = terms.wantAsset;
   el('take-receive-id').textContent = terms.giveAsset;
+  el('submit').textContent = active.connected ? 'Review and send in wallet' : 'Sign and send swap';
   el('review-panel').hidden = false;
   review = result;
   updateButtons();
 }
 
+function track(approved, hash, unknown) {
+  const {terms, active, request} = approved;
+  activity = {hash, expiryHeight: terms.expiryHeight, offerId: terms.offerId, taker: active.address(), seen: false, unknown};
+  clearReview();
+  el('activity').hidden = false;
+  el('activity-hash').textContent = hash || 'Offer ' + terms.offerId;
+  pendingStatus(activity);
+  if (request) void board.close(request);
+}
+
+function pendingStatus(tracked) {
+  el('activity-state').textContent = tracked.seen ? 'Inclusion no longer visible' :
+    tracked.unknown ? 'Submission unknown' : 'Submitted';
+  el('activity-note').textContent = tracked.unknown || tracked.seen ?
+    'Check your wallet. Waiting for the indexer to confirm the outcome. Do not sign again.' :
+    'Waiting for inclusion in an IceRoot block.';
+}
+
 async function sendSwap() {
+  if (activity || !review) return;
   const approved = review;
-  const updated = await prepareTake(approved.input.body);
-  if (updated.fee !== approved.fee || updated.input.takerNonce !== approved.input.takerNonce) {
+  const {active, request, terms, fee, input} = approved;
+  let updated;
+  try {
+    updated = await prepareTake(input.body, request);
+  } catch (error) {
+    if (approved === review) clearReview();
+    throw error;
+  }
+  if (approved !== review || active !== wallet) return;
+  if (updated.fee !== fee || updated.input.takerNonce !== input.takerNonce ||
+      updated.input.makerKey !== input.makerKey) {
     displayReview(updated);
     throw new Error('Wallet or fee details changed. Review the swap and approve again');
   }
-  const {hash, transaction} = JSON.parse(wallet.sign_take(
-    JSON.stringify(chain), JSON.stringify(updated.input), approved.fee));
+  if (active.connected) {
+    const offerFile = signer.offer_file(JSON.stringify(chain), input.body);
+    try {
+      const result = await connector.takeSwapOffer({offerFile, offerId: terms.offerId, fee, takerNonce: input.takerNonce});
+      track(approved, result.transactionId, result.status === 'unknown');
+    } catch (error) {
+      if (error.possibleBroadcast) track(approved, null, true);
+      else clearReview();
+      throw error;
+    }
+    return;
+  }
+  const {hash, transaction} = JSON.parse(active.sign_take(
+    JSON.stringify(chain), JSON.stringify(updated.input), fee));
+  // Preserve the local transaction ID before crossing the network boundary.
+  track(approved, hash, true);
+  const tracked = activity;
   const result = await api('/v1/submit', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({transaction}),
   });
   if (!result.accepted?.some((row) => row.hash === hash)) {
     throw new Error('The relay did not confirm admission of this transaction');
   }
-  activity = {hash, offerId: updated.terms.offerId, seen: false};
-  clearReview();
-  el('activity').hidden = false;
-  el('activity-state').textContent = 'Submitted';
-  el('activity-note').textContent = 'Waiting for inclusion in an IceRoot block.';
-  el('activity-hash').textContent = hash;
+  if (tracked === activity && !tracked.seen) {
+    tracked.unknown = false;
+    pendingStatus(tracked);
+  }
 }
 
 async function refreshActivity() {
   const tracked = activity;
-  if (!tracked) return;
-  const state = await api('/v1/activity?' + new URLSearchParams({offer_id: tracked.offerId, tx: tracked.hash}));
-  if (activity !== tracked) return;
-  if (state.state === 'finalized') {
-    el('activity-state').textContent = 'Finalized';
-    el('activity-note').textContent = 'Both sides settled in block ' + state.swap.block_identifier.index + '.';
-    activity = undefined;
-    await Promise.all([refreshWallet(), refreshHistory()]);
-  } else if (state.state === 'included') {
-    tracked.seen = true;
-    el('activity-state').textContent = 'Included · awaiting finality';
-    el('activity-note').textContent = 'Block ' + state.swap.block_identifier.index + '.';
-  } else if (state.state === 'other-fill') {
-    tracked.seen = true;
-    el('activity-state').textContent = state.finalized ? 'Quote filled by another swap' : 'Another fill · awaiting finality';
-    el('activity-note').textContent = 'IceRoot indexed a different transaction for the same quote.';
-    if (state.finalized) activity = undefined;
-  } else {
-    el('activity-state').textContent = tracked.seen ? 'Inclusion no longer visible' : 'Submitted';
-    el('activity-note').textContent = tracked.seen ? 'The swap is absent from the current indexed chain.' :
-      'Waiting for inclusion in an IceRoot block.';
+  if (!tracked || activityLoading) return;
+  activityLoading = true;
+  try {
+    const params = {offer_id: tracked.offerId, taker: tracked.taker};
+    if (tracked.hash) params.tx = tracked.hash;
+    const state = await lookup('/v1/activity', params);
+    if (activity !== tracked) return;
+    if (state.state === 'finalized' || state.state === 'included') {
+      const final = state.state === 'finalized';
+      tracked.seen = true;
+      el('activity-state').textContent = final ? 'Finalized' : 'Included · awaiting finality';
+      el('activity-note').textContent = (final ? 'Both sides settled in block ' : 'Block ') +
+        state.swap.block_identifier.index + '.';
+      el('activity-hash').textContent = state.swap.transaction_identifier.hash;
+      if (final) {
+        activity = undefined;
+        await Promise.all([refreshWallet(), refreshHistory()]);
+      }
+    } else if (state.state === 'other-fill') {
+      tracked.seen = true;
+      el('activity-state').textContent = state.finalized ? 'Quote filled by another swap' : 'Another fill · awaiting finality';
+      el('activity-note').textContent = 'IceRoot indexed a different transaction for the same quote.';
+      if (state.finalized) activity = undefined;
+    } else if (state.state === 'unseen' && Number.isSafeInteger(state.finalizedHeight) &&
+        state.finalizedHeight >= tracked.expiryHeight - 1) {
+      el('activity-state').textContent = 'Expired without a fill';
+      el('activity-note').textContent = 'Finalized history through the last usable block contains no fill for this offer.';
+      activity = undefined;
+    } else {
+      pendingStatus(tracked);
+    }
+  } catch {
+    if (activity === tracked) el('activity-note').textContent = 'Tracking unavailable. Retrying automatically. Do not resubmit.';
+  } finally {
+    activityLoading = false;
+    updateButtons();
   }
 }
 
 async function refreshWallet() {
-  if (!wallet) return;
-  const details = await account(wallet.address());
+  const active = wallet;
+  if (!active) return;
+  const details = await account(active.address());
+  if (wallet !== active) return;
   const balances = el('wallet-balances');
   balances.replaceChildren();
   for (const balance of details.balances ?? []) {
@@ -406,11 +579,7 @@ async function refreshWallet() {
     addCurrency(balance.currency);
   }
   showAssets();
-  if (!details.exists) {
-    notify(walletMessage, 'Fund this address with test ROOT to trade.');
-  } else {
-    notify(walletMessage, '');
-  }
+  notify(walletMessage, details.exists ? '' : 'Fund this address with test ' + nativeSymbol() + ' to trade.');
 }
 
 async function historyPage(offset, height) {
@@ -523,13 +692,19 @@ async function loadAssets() {
     for (let attempt = 0; attempt < 3; attempt++) {
       const {ids, multiplePages, duplicate} = await readCatalogue();
       if (!duplicate && (!multiplePages || (previous?.size === ids.size && [...ids].every((id) => previous.has(id))))) {
-        notify(note, '');
+        complete = true;
+        board.catalogue(true);
+        updateButtons();
+        notify(note, currencies.size < 2 ? 'A pair needs a second asset.' : '');
         return;
       }
       previous = duplicate ? undefined : ids;
     }
     throw new Error('Asset list changed while loading');
   } catch {
+    complete = false;
+    board.catalogue(false);
+    updateButtons();
     notify(note, 'Asset search results may be incomplete. Retry loading assets.', true);
     retry.hidden = false;
   } finally {
@@ -568,6 +743,9 @@ function syncLocation() {
   }
   if (!chain) return;
   linkRevision++;
+  cancelApproval();
+  clearShare();
+  clearReview();
   pendingRequest = undefined;
   if (location.hash.startsWith('#quote=')) {
     selectTab('take');
@@ -575,11 +753,7 @@ function syncLocation() {
   } else if (location.hash.startsWith('#request=')) {
     selectTab('make');
     el('request-link').value = location.href;
-    give.value = ROOT;
-    want.value = '';
-    el('give-amount').value = '';
-    el('want-amount').value = '';
-    updateButtons();
+    discardRequest();
     notify(tradeMessage, 'Loading request…');
     pendingRequest = {url: location.href, hash: location.hash, loading: false};
     void loadLinkedRequest();
@@ -634,11 +808,14 @@ el('switch-sides').addEventListener('click', () => {
   give.dispatchEvent(new Event('input', {bubbles: true}));
   el('switch-sides').classList.toggle('flipped');
 });
-el('terms').addEventListener('input', () => {
-  updateButtons();
+el('terms').addEventListener('input', (event) => {
   pendingRequest = undefined;
+  if (tab === 'make' && loadedRequest && event.target !== el('expiry-blocks')) {
+    loadedRequest = el('request-link').value = '';
+  }
   linkRevision++;
   clearShare();
+  updateButtons();
   notify(tradeMessage, '');
 });
 el('terms').addEventListener('invalid', clearShare, true);
@@ -646,21 +823,34 @@ el('terms').addEventListener('submit', (event) => {
   event.preventDefault();
   run(signTerms);
 });
-el('load-request').addEventListener('click', () => run(() => {
+function discardRequest() {
   pendingRequest = undefined;
+  loadedRequest = '';
+  linkRevision++;
+  clearShare();
+  el('give-amount').value = '';
+  el('want-amount').value = '';
+  give.value = ROOT;
+  want.value = '';
+  notify(tradeMessage, '');
+  updateButtons();
+}
+el('load-request').addEventListener('click', () => run(() => {
+  discardRequest();
   const revision = ++linkRevision;
   return openRequest(el('request-link').value, () => revision === linkRevision);
 }));
-el('request-link').addEventListener('input', () => {
-  pendingRequest = undefined;
-  linkRevision++;
-});
+el('request-link').addEventListener('input', discardRequest);
 el('take-form').addEventListener('submit', (event) => {
   event.preventDefault();
   run(async () => {
     clearReview();
-    const body = readLink(el('quote-link').value, 'quote', chain);
-    displayReview(await prepareTake(body));
+    const revision = reviewRevision;
+    const text = el('quote-link').value.trim();
+    const body = text.startsWith('{') ? (await getSigner()).offer_body(JSON.stringify(chain), text)
+      : readLink(text, 'quote', chain);
+    const result = await prepareTake(body);
+    if (reviewRevision === revision) displayReview(result);
   });
 });
 el('quote-link').addEventListener('input', clearReview);
@@ -671,16 +861,57 @@ el('copy-link').addEventListener('click', () => run(async () => {
   if (revision === termsRevision) notify(tradeMessage, 'Copied.');
 }));
 el('copy-address').addEventListener('click', () => run(() => copy(wallet.address(), walletMessage), walletMessage));
-el('wallet-refresh').addEventListener('click', () => run(refreshWallet, walletMessage));
+el('wallet-refresh').addEventListener('click', () => run(() => Promise.all([refreshWallet(), loadAssets()]), walletMessage));
+function setWallet(next) {
+  wallet = next;
+  clearReview();
+  clearShare();
+  const temporary = wallet && !connector.account;
+  el('wallet-nav').textContent = !wallet ? 'Connect wallet' : temporary ? 'Test wallet' : 'Connected';
+  el('wallet-label').textContent = temporary ? 'Temporary · this tab' : wallet ? connector.kind + ' wallet' : '';
+  el('wallet-address').textContent = wallet?.address() ?? '';
+  el('wallet-balances').replaceChildren();
+  el('create-wallet').hidden = el('wallet-options').hidden = Boolean(wallet);
+  el('disconnect-wallet').hidden = !connector.account;
+  el('wallet-open').hidden = !wallet;
+  for (const warning of document.querySelectorAll('.trade-card > .key-warning, #wallet > .key-warning')) {
+    warning.hidden = Boolean(connector.account);
+  }
+  notify(walletMessage, '');
+  notify(tradeMessage, '');
+  updateButtons();
+}
+
 el('create-wallet').addEventListener('click', () => run(async () => {
+  if (wallet) return;
   const {TestWallet} = await getSigner();
-  wallet = new TestWallet();
-  el('wallet-address').textContent = wallet.address();
-  el('create-wallet').hidden = true;
-  el('wallet-open').hidden = false;
-  if (tab !== 'request') notify(tradeMessage, '');
+  setWallet(new TestWallet());
   await refreshWallet();
 }, walletMessage));
+for (const button of document.querySelectorAll('[data-connect]')) {
+  button.addEventListener('click', () => run(async () => {
+    if (wallet) return;
+    const codec = await getSigner();
+    const address = await connector.connect(button.dataset.connect, chain);
+    if (!codec.valid_address(address)) {
+      connector.disconnect();
+      throw new Error('Wallet returned an invalid account address.');
+    }
+    setWallet({address: () => address, connected: true});
+    await refreshWallet();
+  }, walletMessage));
+}
+function disconnect() {
+  cancelApproval();
+  connector.disconnect();
+  if (wallet?.connected) setWallet(undefined);
+}
+el('disconnect-wallet').addEventListener('click', disconnect);
+window.addEventListener('pagehide', () => {
+  disconnect();
+  wallet?.free();
+  setWallet(undefined);
+});
 el('more-history').addEventListener('click', () => run(() => loadHistory(historyOffset), el('history-note')));
 el('refresh-history').addEventListener('click', () => run(refreshHistory, el('history-note')));
 el('retry-assets').addEventListener('click', loadAssets);

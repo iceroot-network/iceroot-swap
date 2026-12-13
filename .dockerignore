@@ -16,3 +16,9 @@
 !web/brand/*.webp
 !web/brand/fonts/*.woff2
 !web/brand/fonts/*-LICENSE.txt
+!board.mjs
+!board-store.mjs
+!wallet-relay.mjs
+!web/wallet.html
+!package.json
+!package-lock.json

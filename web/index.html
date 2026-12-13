@@ -27,6 +27,8 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/demand.css">
   <link rel="stylesheet" href="/market.css">
+  <link rel="stylesheet" href="/board.css">
+  <link rel="stylesheet" href="/wallet.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
@@ -37,12 +39,13 @@
       <nav class="site-nav" aria-label="Sections">
         <a href="#markets">Markets</a>
         <a href="#trade">Trade</a>
+        <a href="#requests">Requests</a>
         <a href="#assets">Assets</a>
         <a href="#demand">Interest</a>
       </nav>
       <div class="header-end">
         <div class="network"><span class="dot" aria-hidden="true"></span><span id="network">Connecting</span></div>
-        <a class="wallet-link" href="#wallet"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 1 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M17 14h-2"/></svg> Test wallet</a>
+        <a class="wallet-link" href="#wallet"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 1 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M17 14h-2"/></svg> <span id="wallet-nav">Connect wallet</span></a>
       </div>
     </div>
   </header>
@@ -94,10 +97,10 @@
             <button data-tab="take" aria-pressed="false">Take quote</button>
           </nav>
           <div id="request" class="panel">
-            <p>Choose both amounts and share your request link.</p>
+            <p>Choose exact amounts. Share a link privately or preview a public request.</p>
           </div>
           <div id="make" class="panel" hidden>
-            <p>Anyone with your signed link can accept the quote until it expires.</p>
+            <p>Anyone with this offer can take it. No funds are reserved. Another transaction can invalidate all your offers at this nonce.</p>
             <label for="request-link">Request link <span class="muted">(optional)</span></label>
             <div class="inline"><input id="request-link" type="text" spellcheck="false" autocomplete="off"><button id="load-request" class="secondary">Open</button></div>
           </div>
@@ -121,7 +124,8 @@
               <label for="expiry-blocks">Quote expiry (blocks)</label>
               <input id="expiry-blocks" type="number" min="2" max="720" value="120" required disabled>
             </div>
-            <button id="terms-action" class="primary" disabled>Create request link</button>
+            <button id="terms-action" class="primary" disabled>Share privately</button>
+            <button id="post-request" type="button" class="secondary" aria-haspopup="dialog" disabled>Post public request</button>
           </form>
           <div id="share" class="panel share" hidden>
             <label id="share-label" for="share-link">Share link</label>
@@ -131,7 +135,7 @@
           <div id="take" class="panel" hidden>
             <p>Paste a signed quote to review both amounts and the network fee in <span id="fee-unit">ROOT</span>.</p>
             <form id="take-form">
-              <label for="quote-link">Signed quote link</label>
+              <label for="quote-link">Signed quote link or v1 offer file text</label>
               <div class="inline"><input id="quote-link" type="text" spellcheck="false" autocomplete="off" required><button id="review" class="secondary">Review</button></div>
             </form>
             <div id="review-panel" class="review" hidden>
@@ -141,16 +145,20 @@
                 <div><dt>You receive</dt><dd id="take-receive"></dd></div>
                 <div><dt>Network fee</dt><dd id="take-fee"></dd></div>
                 <div><dt>Expires at block</dt><dd id="take-expiry"></dd></div>
+                <div><dt>Maker nonce</dt><dd id="take-maker-nonce"></dd></div>
+                <div><dt>Your next nonce</dt><dd id="take-nonce"></dd></div>
                 <div><dt>Maker</dt><dd id="take-maker" class="identifier"></dd></div>
               </dl>
-              <details><summary>Asset IDs</summary><dl>
+              <details open><summary>Asset IDs</summary><dl>
                 <div><dt>Send</dt><dd id="take-send-id" class="identifier"></dd></div>
                 <div><dt>Receive</dt><dd id="take-receive-id" class="identifier"></dd></div>
               </dl></details>
+              <p id="take-note">Anyone with this offer can take it. No funds are reserved. Another taker may win even after submission. Settlement makes both accounts and amounts public.</p>
               <button id="submit" class="primary">Sign and send swap</button>
             </div>
           </div>
           <p id="trade-message" class="message" role="status"></p>
+          <p id="board-withdrawal" class="message" role="status"></p>
           <div id="activity" class="panel activity" hidden>
             <h2 id="activity-state"></h2>
             <p id="activity-note"></p>
@@ -158,6 +166,28 @@
           </div>
         </section>
       <div class="market-column">
+        <section id="requests" class="card panel" aria-labelledby="board-title">
+          <div class="section-head">
+            <h2 id="board-title"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h7m-7 7h7m4-4h6m-3-3 3 3-3 3"/></svg> Requests</h2>
+            <button id="board-refresh" type="button" class="secondary" disabled><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg> Refresh</button>
+          </div>
+          <p>These requests are public and unsigned. Only the requester can open the inbox. The host can read replies. The board holds no funds.</p>
+          <p id="board-message" class="message" role="status" tabindex="-1"></p>
+          <section id="board-mine" aria-labelledby="mine-title" hidden>
+            <h3 id="mine-title">In this tab</h3>
+            <p>Reloading or closing this tab loses inbox and removal access.</p>
+            <ul id="board-local"></ul>
+          </section>
+          <div class="board-filters">
+            <label>Requester sends<select id="board-give" disabled><option value="">Any asset</option></select></label>
+            <button id="board-reverse" type="button" aria-label="Reverse request filters" disabled>⇄</button>
+            <label>Requester receives<select id="board-want" disabled><option value="">Any asset</option></select></label>
+          </div>
+          <p id="board-state" role="status">Waiting for an IceRoot connection.</p>
+          <ul id="board-list" aria-label="Public requests, newest first"></ul>
+          <button id="board-more" class="secondary" type="button" hidden>Load older requests</button>
+          <button id="board-new" type="button" disabled>Request a quote <span aria-hidden="true">↗</span></button>
+        </section>
         <section id="assets" class="card panel assets-card" aria-labelledby="assets-title">
           <div class="section-head assets-heading">
             <h2 id="assets-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg> Native assets <span id="asset-count" class="count"></span></h2>
@@ -193,7 +223,15 @@
       </div>
       <div class="trade-column">
         <section id="wallet" class="card panel wallet" aria-labelledby="wallet-title">
-          <h2 id="wallet-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 1 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M17 14h-2"/></svg> Test wallet</h2>
+          <h2 id="wallet-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 1 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M17 14h-2"/></svg> Wallet</h2>
+          <div id="wallet-options">
+            <p>Connect a Swap v1 wallet. Review each offer and trade in your wallet. Your keys stay there.</p>
+            <div class="connect-options">
+              <button class="secondary" type="button" data-connect="browser" id="connect-browser" disabled>Browser</button>
+              <button class="secondary" type="button" data-connect="desktop" id="connect-desktop" disabled>Desktop</button>
+              <button class="secondary" type="button" data-connect="mobile" id="connect-mobile" disabled>Mobile</button>
+            </div>
+          </div>
           <p class="key-warning"><strong>Temporary test wallet.</strong> This tab holds the only key. Reloading or closing it deletes the key and you lose access to the tokens. Use test tokens only. You can request a quote without a wallet.</p>
           <button id="create-wallet" class="secondary" disabled>Create test wallet</button>
           <div id="wallet-open" hidden>
@@ -202,6 +240,7 @@
             <div class="wallet-actions">
               <button id="copy-address" class="secondary">Copy address</button>
               <button id="wallet-refresh" class="secondary">Refresh</button>
+              <button id="disconnect-wallet" class="secondary" hidden>Disconnect</button>
             </div>
             <ul id="wallet-balances" class="balances"></ul>
           </div>
@@ -209,7 +248,7 @@
         </section>
         <section class="card panel recent" aria-labelledby="history-title">
           <div class="section-head">
-            <h2 id="history-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l4-9 4 18 4-9h4"/></svg> Pair activity</h2>
+            <h2 id="history-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l4-9 4 18 4-9h4"/></svg> Completed trades</h2>
             <a id="feed-link" href="/v1/swaps" target="_blank" rel="noopener">JSON feed <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
           </div>
           <ul id="market-activity" class="history" aria-label="Finalized trades for this pair"></ul>
@@ -226,13 +265,49 @@
       <a id="explorer-link" href="https://scan.iceroot.com/?net=testnet" target="_blank" rel="noopener noreferrer" hidden>Open explorer <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
     </footer>
   </main>
+  <dialog id="board-preview" aria-labelledby="board-preview-title">
+    <h2 id="board-preview-title"></h2>
+    <form id="board-form">
+      <div id="board-details"></div>
+      <div class="board-actions">
+        <button id="board-back" type="button" class="secondary">Back</button>
+        <button id="board-confirm" class="primary">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="wallet-link-dialog" aria-labelledby="link-heading" class="approval">
+    <h2 id="link-heading">Connect wallet</h2>
+    <p id="link-note"></p>
+    <div id="native-link">
+      <canvas id="link-qr" aria-label="Private one-use wallet link" role="img"></canvas>
+      <div class="approval-actions">
+        <a id="open-wallet" class="secondary" rel="noopener noreferrer" target="_blank">Open wallet ↗</a>
+        <button id="copy-wallet-link" class="secondary">Copy link</button>
+      </div>
+    </div>
+    <p id="link-code"></p>
+    <p id="link-feedback" role="status"></p>
+    <button type="button" class="secondary" id="cancel-wallet">Cancel request</button>
+  </dialog>
+  <dialog id="offer-approval" aria-labelledby="offer-title" class="approval">
+    <h2 id="offer-title" tabindex="-1" autofocus>Review your offer</h2>
+    <p>Temporary · this tab</p>
+    <dl id="offer-terms"></dl>
+    <p class="key-warning">Anyone with this offer can take it. No funds are reserved. Another transaction can invalidate all your offers at this nonce.</p>
+    <p id="offer-release"></p>
+    <div class="approval-actions">
+      <button id="back-offer" class="secondary">Back</button>
+      <button id="approve-offer" class="primary">Sign offer</button>
+    </div>
+  </dialog>
   <dialog id="guide" aria-labelledby="guide-title">
     <form method="dialog"><h2 id="guide-title">How swaps work</h2><button aria-label="Close guide"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M6 18 18 6"/></svg></button></form>
     <ol>
-      <li><strong>Request a quote</strong>Choose what you’ll send and receive. Share the link with a trader. No wallet is needed for this step.</li>
+      <li><strong>Request a quote</strong>Choose what you’ll send and receive. Share the link with a trader or post a public request. No wallet is needed for this step.</li>
       <li><strong>Make a quote</strong>The other trader reviews the amounts, sets an expiry and signs a quote. Anyone with the signed link can use it before expiry.</li>
       <li><strong>Take a quote</strong>Open the signed link. Check the asset IDs, both amounts, the fee and expiry before signing. Both transfers settle in one transaction.</li>
     </ol>
+    <p>Browse Requests to reply with an exact quote. A smaller trade needs a new request and signature. Anyone holding a signed offer can take it. No funds are reserved. Removing it here cannot revoke a copy.</p>
     <p>Buy interest is a public count of signals. It doesn’t reserve funds or create an order.</p>
   </dialog>
 </body>

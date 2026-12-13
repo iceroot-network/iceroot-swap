@@ -1,0 +1,20 @@
+.trade-card > .key-warning { margin: 0 var(--pad) 18px; }
+#wallet > p.key-warning:not(.message) { max-width: none; color: #f8dfb6; margin: 16px 0 10px; }
+#wallet .key-warning strong { display: inline; color: #ffce8c; font-size: inherit; font-weight: 700; }
+.wallet-actions { flex-wrap: wrap; }
+#wallet-options p { margin-top: 10px; color: #c6d7e6; font-size: .92rem; }
+.connect-options, .approval-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
+.connect-options button { flex: 1 0 auto; padding: 9px; color: var(--accent); border-color: #315b75; }
+#review-account, #link-code { overflow-wrap: anywhere; font-size: .9rem; color: var(--accent); }
+#take-note { margin-bottom: 14px; color: var(--muted); font-size: .9rem; }
+.approval { width: min(460px, 94vw); max-height: 92dvh; }
+.approval button, .approval a { width: auto; height: auto; min-height: 40px; }
+.approval p { margin: 12px 0; padding-top: 0; border-top: none; }
+.approval .key-warning { padding-top: 10px; }
+.approval-actions :is(a,button) { flex: 1 0 auto; margin: 0; text-decoration: none; }
+.approval dl { display: grid; gap: 10px; }
+.approval dd { text-align: start; margin: 0; overflow-wrap: anywhere; }
+.approval dd small { display: block; color: var(--muted); font: 12px var(--mono); }
+#link-qr { display: block; width: min(100%, 264px); height: auto; margin: auto; image-rendering: pixelated; }
+#link-code { font-family: var(--mono); }
+#link-feedback:empty { display: none; }

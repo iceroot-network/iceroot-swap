@@ -11,6 +11,9 @@ if (!relay || !fixture || !['127.0.0.1', 'localhost'].includes(new URL(base).hos
     !/^127\./.test(new URL(relay).hostname)) {
   throw new Error('Provide local app/relay URLs and a disposable devnet genesis wallets file');
 }
+const suffix = Array.from(crypto.getRandomValues(new Uint8Array(5)), (x) => String.fromCharCode(65 + x % 26)).join('');
+const copperSymbol = 'SWC' + suffix;
+const nickelSymbol = 'SWN' + suffix;
 const network_identifier = {blockchain: 'iceroot', network: 'devnet'};
 
 async function request(url, init) {
@@ -54,9 +57,12 @@ const browser = await chromium.launch({
 });
 try {
   const maker = await browser.newPage();
-  const taker = await browser.newPage();
+  const taker = await browser.newPage({viewport: {width: 390, height: 844}});
   for (const page of [maker, taker]) {
     page.on('pageerror', (error) => console.error(error));
+    page.on('response', (r) => {
+      if (r.status() >= 400) console.warn('HTTP', r.status(), new URL(r.url()).pathname.split('/')[2]);
+    });
     await page.goto(base);
     await page.locator('#create-wallet').click();
     await page.locator('#wallet-address').filter({hasText: 'tice1'}).waitFor();
@@ -78,6 +84,7 @@ try {
     encoding: 'utf8',
     input: JSON.stringify({
       network: config, seed: genesis.seed, maker: makerAddress, taker: takerAddress,
+      copper: copperSymbol, nickel: nickelSymbol,
       nonce: (BigInt(funding.mempool_nonce) + 1n).toString(),
       transferFees: fee('TRANSFER'), createFees: fee('ASSET_CREATE'),
     }),
@@ -90,10 +97,10 @@ try {
   const amount = (account, symbol) => account.balances?.find((line) => line.currency.symbol === symbol);
   const [makerStart, takerStart] = await until(async () => {
     const accounts = await Promise.all([lookupAccount(makerAddress), lookupAccount(takerAddress)]);
-    return amount(accounts[0], 'SWCOPPER') && amount(accounts[1], 'SWNICKEL') && accounts;
+    return amount(accounts[0], copperSymbol) && amount(accounts[1], nickelSymbol) && accounts;
   }, 'fixture transfers and asset issuance');
-  const copper = amount(makerStart, 'SWCOPPER').currency.metadata.asset_id;
-  const nickel = amount(takerStart, 'SWNICKEL').currency.metadata.asset_id;
+  const copper = amount(makerStart, copperSymbol).currency.metadata.asset_id;
+  const nickel = amount(takerStart, nickelSymbol).currency.metadata.asset_id;
   const root = '0'.repeat(64);
   console.log('Devnet ROOT and two fixed-supply assets credited');
 
@@ -105,18 +112,21 @@ try {
     await maker.locator('#want-amount').fill(receiveAmount);
     await maker.locator('#expiry-blocks').fill(expiry);
     await maker.locator('#terms-action').click();
+    await maker.locator('#approve-offer').click();
     await maker.locator('#share-link').waitFor();
     return maker.locator('#share-link').inputValue();
   }
 
   async function take(link, sendLabel, receiveLabel) {
-    await taker.locator('[data-tab=take]').click();
-    await taker.locator('#quote-link').fill(link);
-    await taker.locator('#review').click();
+    if (typeof link === 'string') {
+      await taker.locator('[data-tab=take]').click();
+      await taker.locator('#quote-link').fill(link);
+      await taker.locator('#review').click();
+    }
     await taker.locator('#review-panel').waitFor();
     assert.equal(await taker.locator('#take-send').textContent(), sendLabel);
     assert.equal(await taker.locator('#take-receive').textContent(), receiveLabel);
-    const body = await taker.evaluate(async (link) => {
+    const body = typeof link !== 'string' ? link : await taker.evaluate(async (link) => {
       const {readLink} = await import('/protocol.mjs');
       const signer = await import('/signer/swap_signer.js');
       await signer.default();
@@ -137,11 +147,14 @@ try {
     const feed = await query('/v1/swaps?' + new URLSearchParams({offer_id: body.offerId}));
     if (feed.finalized_height < row.swap.block_identifier.index) assert.deepEqual(feed.swaps, []);
     console.log('Swap included at block ' + row.swap.block_identifier.index + ' (' + hash + ')');
-    return {path, hash, body};
+    const fee = await taker.locator('#take-fee').textContent();
+    const paid = await taker.evaluate(async (fee) => (await import('/protocol.mjs')).toUnits(fee.split(' ')[0], 18), fee);
+    return {path, hash, body, fee: BigInt(paid)};
   }
 
   for (const page of [maker, taker]) {
     await page.locator('#wallet-refresh').click();
+    await page.locator('#post-request:enabled').waitFor();
     await page.locator('#wallet-balances li').first().waitFor();
     // Refreshing wallet balances discovers held assets. Explicitly load the maker's counterasset.
   }
@@ -162,13 +175,39 @@ try {
   assert.equal(await maker.locator('#give-amount').inputValue(), '5');
   assert.equal(await maker.locator('#want-amount').inputValue(), '2');
 
-  const first = await take(await quote(copper, root, '5', '2'), '2 ROOT', '5 SWCOPPER');
+  const button = (page, name) => page.getByRole('button', {name, exact: true});
+  await taker.locator('#want-asset').selectOption(copper);
+  await taker.locator('#give-amount').fill('2');
+  await taker.locator('#want-amount').fill('5');
+  await taker.locator('#post-request').click();
+  const posted = taker.waitForResponse((r) => r.url().endsWith('/requests') && r.request().method() === 'POST');
+  await taker.locator('#board-confirm').click();
+  assert.equal((await posted).status(), 201);
+  await button(taker, 'View replies').click();
+  await taker.locator('#board-local').filter({hasText: 'No replies yet'}).waitFor();
+  await maker.locator('#board-refresh').click();
+  await button(maker, 'Reply with quote').click();
+  await maker.locator('#board-confirm').click();
+  const delivered = maker.waitForResponse((r) => r.url().endsWith('/quotes') && r.request().method() === 'POST');
+  await maker.locator('#approve-offer').click();
+  const receipt = await delivered;
+  assert.equal(receipt.status(), 201);
+  const {offerId} = await receipt.json();
+  await button(taker, 'Refresh replies').click();
+  await button(taker, 'Review quote').click();
+  const first = await take({offerId}, '2 ROOT', '5 ' + copperSymbol);
+  assert.equal((await query('/v1/requests')).requests.length, 0);
+  console.log('Restricted reply taken, listing withdrawn');
   const [afterMaker, afterTaker] = await Promise.all([lookupAccount(makerAddress), lookupAccount(takerAddress)]);
   assert.equal(afterMaker.nonce, '1');
   assert.equal(afterTaker.nonce, '1');
-  assert.equal(amount(afterTaker, 'SWCOPPER').value, '500');
-  assert.equal(amount(afterMaker, 'SWCOPPER').value, '29500');
+  assert.equal(amount(afterTaker, copperSymbol).value, '500');
+  assert.equal(amount(afterMaker, copperSymbol).value, '29500');
 
+  const native = (account) => BigInt(amount(account, 'ROOT').value);
+  assert.equal(native(afterMaker), native(makerStart) + 2000000000000000000n);
+  assert.equal(native(afterTaker), native(takerStart) - 2000000000000000000n - first.fee);
+  await taker.locator('#activity-state').filter({hasText: 'Finalized'}).waitFor({timeout: 20 * 60 * 1000});
   const alternateRequest = await taker.evaluate(async ({nickel, copper}) => {
     const {makeRequestLink} = await import('/protocol.mjs');
     const chain = await fetch('/v1/config').then((response) => response.json());
@@ -181,17 +220,19 @@ try {
   await maker.locator('#trade-message').filter({hasText: 'Request loaded'}).waitFor();
   const secondLink = await quote(copper, nickel, '3', '4');
   const alternativeLink = await quote(copper, nickel, '2', '4');
-  const second = await take(secondLink, '4 SWNICKEL', '3 SWCOPPER');
+  const second = await take(secondLink, '4 ' + nickelSymbol, '3 ' + copperSymbol);
   await taker.locator('#quote-link').fill(alternativeLink);
   await taker.locator('#review').click();
   await taker.locator('#trade-message').filter({hasText: 'maker nonce changed'}).waitFor();
   const [finalMaker, finalTaker] = await Promise.all([lookupAccount(makerAddress), lookupAccount(takerAddress)]);
+  assert.equal(native(finalMaker), native(afterMaker));
+  assert.equal(native(finalTaker), native(afterTaker) - second.fee);
   assert.equal(finalMaker.nonce, '2');
   assert.equal(finalTaker.nonce, '2');
-  assert.equal(amount(finalTaker, 'SWCOPPER').value, '800');
-  assert.equal(amount(finalTaker, 'SWNICKEL').value, '29600');
-  assert.equal(amount(finalMaker, 'SWCOPPER').value, '29200');
-  assert.equal(amount(finalMaker, 'SWNICKEL').value, '400');
+  assert.equal(amount(finalTaker, copperSymbol).value, '800');
+  assert.equal(amount(finalTaker, nickelSymbol).value, '29600');
+  assert.equal(amount(finalMaker, copperSymbol).value, '29200');
+  assert.equal(amount(finalMaker, nickelSymbol).value, '400');
   console.log('Exact asset balances and stale alternate quote verified');
 
   await Promise.all([first, second].map(async ({path, hash, body}) => {
