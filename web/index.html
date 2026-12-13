@@ -87,6 +87,7 @@
         </section>
         <section id="trade" class="card trade-card" aria-labelledby="trade-title">
           <div class="trade-heading"><h2 id="trade-title"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h17l-5-5m6 13H4l5 5"/></svg> Trade</h2></div>
+          <p class="key-warning"><strong>Temporary test wallet.</strong> This tab holds the only key. Reloading or closing it deletes the key and you lose access to the tokens. Use test tokens only. You can request a quote without a wallet.</p>
           <nav aria-label="Swap steps" class="steps">
             <button data-tab="request" aria-pressed="true">Request quote</button>
             <button data-tab="make" aria-pressed="false">Make quote</button>
@@ -134,6 +135,7 @@
               <div class="inline"><input id="quote-link" type="text" spellcheck="false" autocomplete="off" required><button id="review" class="secondary">Review</button></div>
             </form>
             <div id="review-panel" class="review" hidden>
+              <p id="review-account">Temporary · this tab</p>
               <dl>
                 <div><dt>You send</dt><dd id="take-send"></dd></div>
                 <div><dt>You receive</dt><dd id="take-receive"></dd></div>
@@ -192,10 +194,10 @@
       <div class="trade-column">
         <section id="wallet" class="card panel wallet" aria-labelledby="wallet-title">
           <h2 id="wallet-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 1 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M17 14h-2"/></svg> Test wallet</h2>
-          <p>This wallet is temporary. Closing or reloading this tab deletes its key.</p>
+          <p class="key-warning"><strong>Temporary test wallet.</strong> This tab holds the only key. Reloading or closing it deletes the key and you lose access to the tokens. Use test tokens only. You can request a quote without a wallet.</p>
           <button id="create-wallet" class="secondary" disabled>Create test wallet</button>
           <div id="wallet-open" hidden>
-            <strong>Wallet address</strong>
+            <strong id="wallet-label">Temporary · this tab</strong>
             <p class="identifier" id="wallet-address"></p>
             <div class="wallet-actions">
               <button id="copy-address" class="secondary">Copy address</button>
