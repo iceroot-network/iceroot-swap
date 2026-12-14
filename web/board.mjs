@@ -153,7 +153,8 @@ export function createBoard({chain, wallet, currentTerms, currencies, amountText
     const result = node('div', '', 'board-pair');
     for (const side of ['give', 'want']) {
       const id = row[side + 'Asset'];
-      const text = node('strong', amountText(row[side + 'Amount'], currencies.get(id)));
+      const currency = currencies.get(id);
+      const text = node('strong', currency ? amountText(row[side + 'Amount'], currency) : row[side + 'Amount'] + ' ' + id.slice(0, 8));
       const verb = side === 'give' ? 'send' : 'receive';
       text.prepend(node('b', (personal ? 'You ' + verb : 'Requester ' + verb + 's') + ' ', 'sr-only'));
       text.title = id;
@@ -249,7 +250,7 @@ export function createBoard({chain, wallet, currentTerms, currencies, amountText
         option.title = id;
         filter.append(option);
       }
-      filter.value = saved;
+      filter.value = currencies.has(saved) ? saved : '';
     }
     void browse();
   }

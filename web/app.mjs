@@ -7,6 +7,7 @@ import { createDemand } from './demand.mjs';
 const el = (id) => document.getElementById(id);
 const currencies = new Map();
 const assets = new Map();
+const retiredIds = new Set();
 const give = el('give-asset');
 const want = el('want-asset');
 const tradeMessage = el('trade-message');
@@ -165,8 +166,57 @@ function addCurrency(currency) {
     option.title = id;
     select.append(option);
   }
-  if (currencies.size === 2) want.value = id;
+  if (currencies.size === 2 && !retiredIds.has(id)) want.value = id;
   updateButtons();
+}
+
+function retireAssets(listedIds) {
+  const previousGive = give.value;
+  const previousWant = want.value;
+  const retired = [];
+  for (const id of [...currencies.keys()]) {
+    if (id === ROOT || listedIds.has(id)) continue;
+    retired.push({id, symbol: currencies.get(id)?.symbol ?? id.slice(0, 8)});
+    retiredIds.add(id);
+    currencies.delete(id);
+    assets.delete(id);
+    for (const select of [give, want]) {
+      for (const option of [...select.options]) {
+        if (option.value === id) option.remove();
+      }
+    }
+  }
+  for (const id of [...assets.keys()]) {
+    if (id === ROOT || listedIds.has(id)) continue;
+    assets.delete(id);
+  }
+  if (!retired.length) return;
+  showAssets();
+  const byId = new Map(retired.map((item) => [item.id, item.symbol]));
+  const affected = [];
+  const noteSymbol = (id) => {
+    const symbol = byId.get(id);
+    if (symbol && !affected.includes(symbol)) affected.push(symbol);
+  };
+  if (byId.has(previousGive) || byId.has(previousWant)) {
+    noteSymbol(previousGive);
+    noteSymbol(previousWant);
+    pendingRequest = undefined;
+    if (loadedRequest) loadedRequest = '';
+    give.value = currencies.has(ROOT) ? ROOT : '';
+    want.value = '';
+    clearShare();
+    clearReview();
+  } else if (review && (byId.has(review.terms.giveAsset) || byId.has(review.terms.wantAsset))) {
+    noteSymbol(review.terms.giveAsset);
+    noteSymbol(review.terms.wantAsset);
+    clearShare();
+    clearReview();
+  }
+  if (affected.length) {
+    const names = affected.join(', ');
+    notify(tradeMessage, names + (affected.length === 1 ? ' is no longer listed.' : ' are no longer listed.'), true);
+  }
 }
 
 function addAsset(asset) {
@@ -692,6 +742,7 @@ async function loadAssets() {
     for (let attempt = 0; attempt < 3; attempt++) {
       const {ids, multiplePages, duplicate} = await readCatalogue();
       if (!duplicate && (!multiplePages || (previous?.size === ids.size && [...ids].every((id) => previous.has(id))))) {
+        retireAssets(ids);
         complete = true;
         board.catalogue(true);
         updateButtons();
