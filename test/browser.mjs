@@ -319,3 +319,70 @@ test('native asset labels remain ROOT on Devnet', async (t) => {
   assert.doesNotMatch(await page.locator('#market-activity').textContent(), /tROOT/);
   assert.equal(await page.locator('#give-asset option[value="' + ROOT + '"]').textContent(), 'ROOT');
 });
+
+test('a complete refresh retires missing assets and clears stale terms, while an incomplete read keeps them', async (t) => {
+  let mode = 'three';
+  const {page, origin} = await fixture(t, {
+    '/v1/assets': () => {
+      if (mode === 'incomplete') return {status: 503, body: {error: 'Unavailable'}};
+      const list = mode === 'two' ? [root, alpha] : [root, alpha, beta];
+      return {assets: list.map((currency) => ({currency}))};
+    },
+    '/v1/asset': (url) => {
+      const id = url.searchParams.get('id');
+      const list = mode === 'two' ? [root, alpha] : [root, alpha, beta];
+      const currency = list.find((item) => item.metadata.asset_id === id);
+      return currency ? {currency} : {status: 404, body: {error: 'Not found'}};
+    },
+    '/v1/requests': () => ({...scope, height: 43, requests: [], nextCursor: null}),
+  });
+  await page.goto(origin);
+  await page.locator('#give-asset').selectOption(betaId);
+  await page.locator('#want-asset').selectOption(ROOT);
+  await page.locator('#give-amount').fill('1.777');
+  await page.locator('#want-amount').fill('9');
+  await page.locator('#board-give').selectOption(betaId);
+  await page.locator('#terms-action').click();
+  await page.locator('#copy-link').waitFor();
+  assert.match(await page.locator('#share-link').inputValue(), /#request=/);
+
+  // An incomplete refresh must preserve the current selection and catalogue.
+  mode = 'incomplete';
+  await page.locator('#board-refresh').click();
+  await textMatches(page, '#assets-note', 'may be incomplete');
+  assert.equal(await page.locator('#give-asset').inputValue(), betaId);
+  assert.equal(await page.locator('#want-asset').inputValue(), ROOT);
+  assert.equal(await page.locator('#give-asset option[value="' + betaId + '"]').count(), 1);
+  assert.match(await page.locator('#share-link').inputValue(), /#request=/);
+
+  // Two complete refreshes without BETA retire it from selectors, board filters, markets, demand and share links.
+  mode = 'two';
+  await page.locator('#board-refresh').click();
+  await textMatches(page, '#trade-message', 'BETA is no longer listed');
+  await page.locator('#board-refresh').click();
+  await page.waitForFunction(() => document.querySelector('#asset-count').textContent === '2');
+  for (const selector of ['#give-asset', '#want-asset', '#board-give', '#board-want', '#market-base', '#market-quote', '#demand-asset']) {
+    assert.equal(await page.locator(selector + ' option[value="' + betaId + '"]').count(), 0, selector);
+  }
+  assert.equal(await page.locator('#board-give').inputValue(), '');
+  assert.equal(await page.locator('#token-list button[title="' + betaId + '"]').count(), 0);
+  assert.equal(await page.locator('#share').isVisible(), false);
+  assert.equal(await page.locator('#share-link').inputValue(), '');
+  await page.locator('#terms-action').click();
+  await textMatches(page, '#trade-message', 'Choose two different IceRoot assets');
+  assert.equal(await page.locator('#share').isVisible(), false);
+  assert.equal(await page.locator('#share-link').inputValue(), '');
+
+  // If BETA returns on a later complete read, it is listed again without auto-selecting and can be deliberately chosen.
+  mode = 'three';
+  await page.locator('#board-refresh').click();
+  await page.waitForFunction(() => document.querySelector('#asset-count').textContent === '3');
+  assert.equal(await page.locator('#give-asset option[value="' + betaId + '"]').count(), 1);
+  assert.equal(await page.locator('#want-asset').inputValue(), '');
+  await page.locator('#give-asset').selectOption(betaId);
+  await page.locator('#want-asset').selectOption(ROOT);
+  await page.locator('#terms-action').click();
+  await page.locator('#copy-link').waitFor();
+  const terms = readLink(await page.locator('#share-link').inputValue(), 'request', config);
+  assert.deepEqual(terms, {giveAsset: betaId, giveAmount: '177700', wantAsset: ROOT, wantAmount: '900000000'});
+});
