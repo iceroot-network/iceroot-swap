@@ -1,3 +1,5 @@
+![IceRoot Swap](banner.png)
+
 # IceRoot Swap
 
 A self-hosted market for exchanging ROOT and IceRoot-native assets on the same chain. A taker shares a quote request, a maker signs exact terms, and the taker signs and submits one native `SWAP` transaction. Both transfers settle in that transaction under Heartwood's existing rules.
