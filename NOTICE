@@ -1,0 +1,24 @@
+IceRoot Swap
+Copyright (C) 2026 Mono Labs R&D LLC
+
+The source code of IceRoot Swap is licensed under the MIT License (see LICENSE).
+The licence of each path is listed in REUSE.toml.
+
+Mono Labs R&D LLC
+28 Geary St STE 650, Suite 568
+San Francisco, CA 94108
+legal@mono-labs.org
+
+The names, logos, and visual brand assets of IceRoot are not licensed. See
+TRADEMARK.md.
+
+Third-party dependencies and bundled fonts keep their own licences and copyright
+notices, including:
+
+- Geist Mono fonts (web/brand/fonts/Geist-Mono-LICENSE.txt) — SIL Open Font
+  License 1.1, Copyright 2024 The Geist Project Authors
+- Hanken Grotesk fonts (web/brand/fonts/Hanken-Grotesk-LICENSE.txt) — SIL Open
+  Font License 1.1, Copyright 2021 The Hanken Grotesk Project Authors
+- qrcode-generator — MIT License
+- heartwood-crypto and heartwood-primitives (from iceroot-network/heartwood-core)
+  — Apache License 2.0, Copyright 2026 Mono Labs R&D LLC

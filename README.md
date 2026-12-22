@@ -2,6 +2,15 @@
 
 # IceRoot Swap
 
+## Status and Disclaimer
+
+> **Unmaintained open-source reference — testnet hosting only.**
+>
+> - **Open source and forkable:** The source code in this repository is open source under the [MIT License](LICENSE) (excluding IceRoot brand assets; see [License and Branding](#license-and-branding)). Anyone is free to fork, modify, and self-host their own swap portal.
+> - **Not maintained or endorsed:** This repository is provided **as is**, without warranty of any kind. It will **not** be maintained, updated, or supported by the IceRoot team (Mono Labs R&D LLC). The team does not operate, verify, or endorse any fork or third-party swap portal.
+> - **Testnet-only hosting:** For testnet purposes, a temporary instance is hosted at `https://swap.iceroot.com`. That instance **will go offline once IceRoot mainnet launches**.
+> - **No team-hosted mainnet portal:** The IceRoot team will **not** host a swap portal on mainnet. Anyone in the community is free to host their own swap portal using this code or a fork of it.
+
 A self-hosted market for exchanging ROOT and IceRoot-native assets on the same chain. A taker shares a quote request, a maker signs exact terms, and the taker signs and submits one native `SWAP` transaction. Both transfers settle in that transaction under Heartwood's existing rules.
 
 Share a private request link or publish unsigned terms on the public request board. Neither requires a wallet. Use a compatible Browser, Desktop or Mobile wallet to sign an offer or take one. Connection grants no signing authority. Review every action in the wallet. [Swap v1](docs/wallet-connect.md) specifies the protocol, approval screens, transport and mock wallet.
@@ -56,7 +65,7 @@ The board never holds funds, matches orders or submits transactions. Multiple re
 | `SWAP_BOARD_IP_HEADER` | Defaults to the socket peer. Set `x-real-ip` or `cf-connecting-ip` only if the trusted ingress overwrites that header and direct access is blocked. Shared networks can share limits. |
 | `SWAP_BOARD_WRITES` | Set `off` to suspend new posts and replies. Reads, withdrawals, removals and tracking stay available. |
 
-Serve an instance over HTTPS when other users access it. The relay and indexer should both have swaps and finality enabled. The service verifies that both upstreams report the configured chain identity. A host can customize the HTML, CSS, and browser interface independently of Heartwood.
+Serve an instance over HTTPS when other users access it. The relay and indexer should both have swaps and finality enabled. The service verifies that both upstreams report the configured chain identity. A host can customize the HTML, CSS, and browser interface independently of Heartwood. Note that Desktop and Mobile wallet deep links currently restrict the allowed production origin to `https://swap.iceroot.com` in `web/connect.mjs` and `wallet-relay.mjs`; self-hosted forks using a custom domain for native wallet links should update those origins (Browser extension connections and private swap links work on any HTTPS origin).
 
 ### Hosting, backups and rollback
 
@@ -110,3 +119,11 @@ node test/devnet-e2e.mjs
 ```
 
 Set `SWAP_CHROMIUM` to use an installed Chromium binary. The funding helper is for disposable loopback devnets only. A public testnet check requires separately funded test wallets, a second asset and active blocks. Use two isolated tabs. Post the unsigned request, reply from the other tab, review the reply and take once. Check withdrawal, both account nonces, both transfers, the exact taker fee and a single finalized row by offer ID. Never load a live wallet seed into the test runner.
+
+## License and Branding
+
+The source code in this repository is licensed under the [MIT License](LICENSE) (`MIT`), except for the IceRoot brand assets and third-party files listed in [REUSE.toml](REUSE.toml).
+
+Third-party dependencies and bundled fonts keep their own licenses; see [NOTICE](NOTICE) and `web/brand/fonts/`.
+
+The IceRoot name, wordmark, symbol, banner, and visual artwork (`banner.png`, `web/brand/*.png`, and `web/brand/*.webp`) are **all rights reserved** and are not covered by the MIT License. See [TRADEMARK.md](TRADEMARK.md). If you fork this code or host your own swap portal, choose a different name and remove or replace those brand assets so your portal is clearly independent of IceRoot and Mono Labs R&D LLC.
