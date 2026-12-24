@@ -200,9 +200,39 @@ test('proxies must leave the swap page unchanged on GET and HEAD', async (t) => 
     const page = await get('/', {method});
     assert.equal(page.status, 200);
     assert.equal(page.headers.get('cache-control'), 'no-store, no-transform');
+    assert.equal(page.headers.get('strict-transport-security'), 'max-age=31536000');
     assert.match(page.headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval';/);
     if (method === 'HEAD') assert.equal(await page.text(), '');
   }
+});
+
+test('every response carries HSTS and CSP, including API routes and errors', async (t) => {
+  const {get, model} = await setup(t);
+  const cases = [
+    ['/', {}, 200],
+    ['/wallet/desktop', {}, 200],
+    ['/wallet/mobile', {}, 200],
+    ['/v1/config', {}, 200],
+    ['/v1/demand', {}, 200],
+    ['/v1/swaps', {}, 200],
+    ['/v1/asset?id=invalid', {}, 400],
+    ['/v1/demand', {method: 'POST', headers: {'content-type': 'application/json', 'sec-fetch-site': 'cross-site'}, body: '{}'}, 403],
+    ['/health', {}, 404],
+  ];
+  for (const [path, init, status] of cases) {
+    const res = await get(path, init);
+    assert.equal(res.status, status, path);
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000', path);
+    const csp = res.headers.get('content-security-policy');
+    assert.ok(csp, path);
+    assert.match(csp, /default-src 'none'/, path);
+    assert.match(csp, /frame-ancestors 'none'/, path);
+  }
+  model.catchingUp = true;
+  const busy = await get('/v1/swaps');
+  assert.equal(busy.status, 503);
+  assert.equal(busy.headers.get('strict-transport-security'), 'max-age=31536000');
+  assert.ok(busy.headers.get('content-security-policy'));
 });
 
 test('a busy asset reader can retry within a single bounded read', async (t) => {
