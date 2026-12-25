@@ -344,6 +344,7 @@ export function makeServer(config = readConfig(), fetcher = fetch) {
   const server = createServer({
     requestTimeout: 12_000, headersTimeout: 10_000, connectionsCheckingInterval: 2000,
   }, async (request, response) => {
+    response.setHeader('Strict-Transport-Security', 'max-age=31536000');
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
